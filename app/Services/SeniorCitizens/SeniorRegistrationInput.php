@@ -16,6 +16,10 @@ class SeniorRegistrationInput
 {
     public const UPPERCASE_FIELDS = ['first_name', 'middle_name', 'last_name', 'address', 'representative_name', 'representative_relationship'];
 
+    public const IDENTITY_DOCUMENT_EXTENSIONS = ['pdf', 'png', 'jpg', 'jpeg', 'webp'];
+
+    public const IDENTITY_DOCUMENT_TYPE_ERROR = 'Unsupported file type. Choose another file.';
+
     public static function nameRules(): array
     {
         $letters = 'regex:/\A[\p{L}\p{M} ]+\z/u';
@@ -87,7 +91,8 @@ class SeniorRegistrationInput
 
     public static function rules(array $input, bool $requireAuthorizationFile = true, bool $requireIdentityDocuments = false): array
     {
-        $identityDocumentRules = ['required', File::types(['pdf', 'jpg', 'jpeg', 'png', 'webp'])->max(10240)];
+        $extensions = implode(',', self::IDENTITY_DOCUMENT_EXTENSIONS);
+        $identityDocumentRules = ['bail', 'required', 'file', 'extensions:'.$extensions, 'mimes:'.$extensions, 'max:10240'];
 
         return [
             ...self::requirementsRules($input),
@@ -134,7 +139,13 @@ class SeniorRegistrationInput
         if ($fields !== null) {
             $rules = array_intersect_key($rules, array_flip($fields));
         }
-        $validator = Validator::make($input, $rules, self::messages());
+        $messages = self::messages();
+        if ($requireIdentityDocuments) {
+            foreach (['birth_certificate_file', 'identification_file'] as $field) {
+                $messages[$field.'.extensions'] = $messages[$field.'.mimes'] = self::IDENTITY_DOCUMENT_TYPE_ERROR;
+            }
+        }
+        $validator = Validator::make($input, $rules, $messages);
         if ($fields === null || in_array('first_name', $fields)) {
             $validator->after(fn ($validator) => self::checkDuplicate($validator, $input));
         }

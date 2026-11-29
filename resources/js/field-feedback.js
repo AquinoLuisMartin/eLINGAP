@@ -89,9 +89,9 @@ function showError(control, message) {
 }
 
 function summary(scope, errors) {
-    const outlineFields = new Set(Array.from(scope.querySelectorAll('[data-error-display="outline"]'))
-        .filter(control => control.dataset.errorDisplay === 'outline').map(fieldName));
-    const messages = [...new Set(Object.entries(errors).filter(([name]) => !outlineFields.has(name)).flatMap(([, messages]) => messages).filter(Boolean))];
+    const fieldOnly = new Set(Array.from(scope.querySelectorAll('[data-error-display]'))
+        .filter(control => ['inline', 'outline'].includes(control.dataset.errorDisplay)).map(fieldName));
+    const messages = [...new Set(Object.entries(errors).filter(([name]) => !fieldOnly.has(name)).flatMap(([, messages]) => messages).filter(Boolean))];
     let alert = Array.from(scope.children).find(child => child.hasAttribute('data-validation-summary'));
     if (!messages.length) { alert?.remove(); return; }
     if (!alert && scope.querySelector('.ui-feedback-error, #login-error')) return;

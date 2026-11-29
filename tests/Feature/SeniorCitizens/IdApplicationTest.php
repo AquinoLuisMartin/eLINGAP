@@ -384,10 +384,29 @@ class IdApplicationTest extends TestCase
         $this->actingAs(User::factory()->create());
         $this->withIdentityDocuments(Livewire::test(IdApplication::class))->set('form', $this->input())
             ->set('identificationFile', UploadedFile::fake()->createWithContent('large.pdf', "%PDF-1.4\n".str_repeat('x', 10240 * 1024)))
+            ->assertHasErrors('identificationFile')->assertSet('identificationFile', null)
             ->call('next')->assertHasErrors('identificationFile')->assertSet('step', 0)
             ->set('identificationFile', UploadedFile::fake()->createWithContent('script.html', '<script>alert(1)</script>'))
+            ->assertHasErrors('identificationFile')->assertSet('identificationFile', null)
             ->call('next')->assertHasErrors('identificationFile')->assertSet('step', 0);
         $this->assertDatabaseCount('senior_citizens', 0);
+    }
+
+    public function test_identity_uploads_reject_unsupported_extensions_and_file_contents_immediately(): void
+    {
+        $this->actingAs(User::factory()->create());
+
+        $component = Livewire::test(IdApplication::class)->assertSeeHtml('accept=".pdf,.png,.jpg,.jpeg,.webp"')
+            ->set('birthCertificateFile', UploadedFile::fake()->create('draft.docx', 10, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'))
+            ->assertSet('birthCertificateFile', null)->assertHasErrors('birthCertificateFile')->assertDontSee('File attached')
+            ->assertSee('Unsupported file type. Choose another file.')
+            ->set('identificationFile', UploadedFile::fake()->create('renamed.pdf', 10, 'application/zip'))
+            ->assertSet('identificationFile', null)->assertHasErrors('identificationFile')->assertDontSee('File attached')
+            ->assertDispatched('registration-document-rejected', field: 'identificationFile');
+
+        $this->withIdentityDocuments($component)->assertHasNoErrors()->assertSee('File attached')
+            ->call('rejectIdentityDocument', 'birthCertificateFile')->assertSet('birthCertificateFile', null)
+            ->assertHasErrors('birthCertificateFile')->call('next')->assertSet('step', 0);
     }
 
     public function test_document_checks_alone_cannot_replace_both_uploads_and_an_id_type(): void

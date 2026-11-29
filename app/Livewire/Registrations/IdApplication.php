@@ -22,6 +22,7 @@ class IdApplication extends Component
     use WithFileUploads;
 
     private const REQUIREMENTS_FIELDS = ['requirements_checks', 'requirements_checks.identity', 'requirements_checks.residency', 'requirements_checks.authorization', 'id_type_id', 'birth_certificate_file', 'identification_file'];
+
     private const PERSONAL_FIELDS = ['first_name', 'middle_name', 'last_name', 'name_suffix', 'birth_date', 'sex', 'civil_status'];
 
     private const REPRESENTATIVE_FIELDS = ['representative_name', 'representative_relationship', 'representative_contact'];
@@ -87,14 +88,38 @@ class IdApplication extends Component
 
     public function updatedBirthCertificateFile(): void
     {
-        $this->invalidateFrom(0);
-        $this->resetValidation('birthCertificateFile');
+        $this->validateIdentityDocument('birthCertificateFile', 'birth_certificate_file');
     }
 
     public function updatedIdentificationFile(): void
     {
+        $this->validateIdentityDocument('identificationFile', 'identification_file');
+    }
+
+    private function validateIdentityDocument(string $property, string $field): void
+    {
         $this->invalidateFrom(0);
-        $this->resetValidation('identificationFile');
+        $this->resetValidation($property);
+        if ($this->{$property} === null) {
+            return;
+        }
+
+        try {
+            $this->validateInput([$field]);
+        } catch (ValidationException $exception) {
+            $this->reset($property);
+            $this->dispatch('registration-document-rejected', field: $property);
+            throw $exception;
+        }
+    }
+
+    public function rejectIdentityDocument(string $property): void
+    {
+        abort_unless(in_array($property, ['birthCertificateFile', 'identificationFile'], true), 422);
+        $this->reset($property);
+        $this->invalidateFrom(0);
+        $this->resetValidation($property);
+        $this->addError($property, SeniorRegistrationInput::IDENTITY_DOCUMENT_TYPE_ERROR);
     }
 
     private function invalidateFrom(int $step): void
@@ -273,6 +298,7 @@ class IdApplication extends Component
             'barangays' => Barangay::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']),
             'idTypes' => IdType::query()->where('is_active', true)->orderBy('sort_order')->orderBy('name')->get(['id', 'code', 'name']),
             'office' => $settings->values(),
+            'documentAccept' => '.'.implode(',.', SeniorRegistrationInput::IDENTITY_DOCUMENT_EXTENSIONS),
         ]);
     }
 }

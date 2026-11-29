@@ -25,7 +25,7 @@
             <div @class(['flex min-h-0 flex-col gap-4 px-4 py-4 sm:px-5', 'overflow-y-auto overscroll-contain' => $modal]) @if ($modal) x-effect="$wire.step; $el.scrollTop = 0" @endif>
                 <h3 class="text-lg font-semibold">{{ [0 => 'Check requirements first', 1 => 'Personal information', 2 => 'Address and contact details', 3 => 'Documents and confirmation'][$step] }}</h3>
                 @if ($step === 0)
-                    <p id="registration-file-help" class="text-sm text-[var(--muted)]">Upload and verify both documents. Each file can be a PDF, JPEG, PNG or WebP up to 10 MB.</p>
+                    <p id="registration-file-help" class="text-sm text-[var(--muted)]">Upload and verify both documents. PDF, PNG, JPG or WebP, up to 10 MB per file.</p>
                     <div class="grid min-w-0 gap-3 md:grid-cols-2">
                         @foreach ([
                             'identity' => ['Birth Certificate / Proof of Age', 'file-text', 'birthCertificateFile', 'Upload proof of age', 'I verified that the applicant is at least 60 years old.'],
@@ -50,8 +50,19 @@
                                     </x-registration-field>
                                 @endif
                                 @if ($key === 'identity' || $selectedIdType?->code !== \App\Models\IdType::NO_VALID_ID)
-                                    <x-registration-field :name="$uploadField" :label="$uploadLabel" required>
-                                        <input type="file" id="{{ $uploadField }}" wire:model="{{ $uploadField }}" accept="application/pdf,image/jpeg,image/png,image/webp" aria-describedby="registration-file-help{{ $errors->has($uploadField) ? ' '.$uploadField.'-error' : '' }}" aria-invalid="{{ $errors->has($uploadField) ? 'true' : 'false' }}" aria-required="true">
+                                    <x-registration-field :name="$uploadField" :label="$uploadLabel" required class="[&>.field-error]:mt-0! [&>.field-error]:text-xs!"
+                                        x-on:change.capture="
+                                            const input = $event.target;
+                                            const file = input.files?.[0];
+                                            if (file && !input.accept.split(',').some(extension => file.name.toLowerCase().endsWith(extension))) {
+                                                $event.stopImmediatePropagation();
+                                                input.value = '';
+                                                $wire.rejectIdentityDocument(@js($uploadField));
+                                            }
+                                        ">
+                                        <input type="file" id="{{ $uploadField }}" wire:model="{{ $uploadField }}" accept="{{ $documentAccept }}" data-error-display="inline"
+                                            x-on:registration-document-rejected.window="if ($event.detail.field === $el.id) $el.value = ''"
+                                            wire:loading.attr="disabled" wire:target="{{ $uploadField }}" aria-describedby="registration-file-help{{ $errors->has($uploadField) ? ' '.$uploadField.'-error' : '' }}" aria-invalid="{{ $errors->has($uploadField) ? 'true' : 'false' }}" aria-required="true">
                                         <span wire:loading wire:target="{{ $uploadField }}" class="text-sm text-[var(--muted)]" role="status">Uploading document...</span>
                                         @if ($this->{$uploadField} instanceof \Livewire\Features\SupportFileUploads\TemporaryUploadedFile && ! $errors->has($uploadField))
                                             <span wire:loading.remove wire:target="{{ $uploadField }}" class="text-sm text-[var(--muted)]" role="status">

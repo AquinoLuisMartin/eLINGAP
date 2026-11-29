@@ -195,6 +195,12 @@ test('server validation adds accessible field feedback and process alerts and cl
 
         syncFields(scope, {});
         assert.equal(input.getAttribute('aria-invalid'), null);
+
+        input.dataset.errorDisplay = 'inline';
+        syncFields(scope, { amount: ['Choose another file.'], process: ['Funding is unavailable.'] });
+
+        assert.equal(nodes.get(input.getAttribute('aria-describedby')).textContent, 'Choose another file.');
+        assert.equal(scope.children[0].textContent, 'Funding is unavailable.');
     } finally {
         globalThis.document = originalDocument;
     }
