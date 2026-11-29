@@ -5,9 +5,17 @@ namespace App\Services\SeniorCitizens;
 use App\Models\Barangay;
 use App\Models\Program;
 use App\Models\SeniorCitizen;
+use Illuminate\Validation\Rule;
 
 class RegistrySearch
 {
+    public const AGE_RANGES = [
+        '60-69' => [60, 69],
+        '70-79' => [70, 79],
+        '80-89' => [80, 89],
+        '90-100' => [90, 100],
+    ];
+
     public static function rules(): array
     {
         return [
@@ -15,7 +23,7 @@ class RegistrySearch
             'search_by' => ['nullable', 'in:all,name,osca_id'],
             'barangay_id' => ['nullable', 'integer', 'exists:barangays,id'],
             'status' => ['nullable', 'in:PENDING,VERIFIED,ARCHIVED,DECEASED,TRANSFERRED'],
-            'age' => ['nullable', 'in:60-69,70-79,80+'],
+            'age' => ['nullable', Rule::in(array_keys(self::AGE_RANGES))],
             'program_id' => ['nullable', 'integer', 'exists:programs,id'],
             'benefit' => ['nullable', 'in:PENSIONER,NATIONAL_PENSION,LOCAL_PENSION,NONE'],
             'sort' => ['nullable', 'in:id,last_name,first_name,middle_name,benefits'],
@@ -30,11 +38,11 @@ class RegistrySearch
             ->when($filters['barangay_id'] ?? null, fn ($query, $id) => $query->where('barangay_id', $id))
             ->when($filters['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
             ->when($filters['age'] ?? null, function ($query, $age) {
-                match ($age) {
-                    '60-69' => $query->where('birth_date', '>', today()->subYears(70)),
-                    '70-79' => $query->whereBetween('birth_date', [today()->subYears(80)->addDay(), today()->subYears(70)]),
-                    '80+' => $query->where('birth_date', '<=', today()->subYears(80)),
-                };
+                [$minimum, $maximum] = self::AGE_RANGES[$age];
+                $today = today()->toImmutable();
+
+                $query->where('birth_date', '>', $today->subYearsNoOverflow($maximum + 1))
+                    ->where('birth_date', '<=', $today->subYearsNoOverflow($minimum));
             })
             ->when($filters['program_id'] ?? null, fn ($query, $programId) => $query->onProgramMasterlist((int) $programId))
             ->when($filters['benefit'] ?? null, function ($query, $benefit) {

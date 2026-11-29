@@ -60,13 +60,11 @@
                     </div>
                     <aside class="min-w-0" aria-label="Your OSCA office">
                         <div class="public-card relative flex h-full flex-col overflow-hidden">
-                            <div class="flex items-center justify-center gap-6 border-b border-slate-200 bg-slate-50/60 px-6 py-6 sm:gap-12 sm:px-8">
+                            <div class="flex items-center justify-center border-b border-slate-200 bg-slate-50/60 px-6 py-6 sm:px-8">
                                 <img src="{{ asset('images/osca-sta-maria-logo.png') }}" alt="Office logo" class="size-24 object-contain" width="96" height="96">
-                                <img src="{{ asset('images/lgu-seal.png') }}" alt="Municipal seal" class="size-24 object-contain" width="96" height="96">
                             </div>
-                            <div class="flex flex-1 flex-col gap-5 p-6 sm:p-8">
+                            <div class="flex flex-1 flex-col justify-center p-6 text-center sm:p-8">
                                 <h2 class="text-2xl leading-snug font-semibold tracking-tight text-osca-ink">{{ $officeDetails['office_name'] ?? 'Office of the Senior Citizen Affairs' }}</h2>
-
                             </div>
                         </div>
                     </aside>

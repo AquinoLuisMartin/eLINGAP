@@ -48,6 +48,38 @@ class RegistryFiltersTest extends TestCase
             ->assertViewHas('counts', fn ($counts) => $counts['Total registry'] === 1);
     }
 
+    public function test_age_filter_offers_four_inclusive_ranges_and_all_ages(): void
+    {
+        $this->travelTo(now()->setDate(2026, 11, 29));
+        $this->actingAs(User::factory()->create());
+        $barangay = Barangay::create(['name' => 'Synthetic North', 'code' => 'SYN-N']);
+        $records = [];
+        foreach ([59, 60, 69, 70, 79, 80, 89, 90, 100, 101] as $age) {
+            $records[$age] = $this->senior($barangay, ['birth_date' => today()->subYears($age)])->id;
+        }
+
+        $component = Livewire::test(Index::class);
+        $document = new \DOMDocument;
+        @$document->loadHTML($component->html());
+        $options = (new \DOMXPath($document))->query('//select[@name="age"]/option');
+        $this->assertSame(['' => 'All ages', '60-69' => '60-69', '70-79' => '70-79', '80-89' => '80-89', '90-100' => '90-100'],
+            collect($options)->mapWithKeys(fn ($option) => [$option->getAttribute('value') => trim($option->textContent)])->all());
+
+        $component->set('age', '60-69')
+            ->assertViewHas('seniorCitizens', fn ($rows) => $rows->modelKeys() === [$records[69], $records[60]])
+            ->set('age', '70-79')
+            ->assertViewHas('seniorCitizens', fn ($rows) => $rows->modelKeys() === [$records[79], $records[70]])
+            ->set('age', '80-89')
+            ->assertViewHas('seniorCitizens', fn ($rows) => $rows->modelKeys() === [$records[89], $records[80]])
+            ->set('age', '90-100')
+            ->assertViewHas('seniorCitizens', fn ($rows) => $rows->modelKeys() === [$records[100], $records[90]])
+            ->set('age', '')
+            ->assertViewHas('seniorCitizens', fn ($rows) => $rows->modelKeys() === array_reverse(array_values($records)));
+
+        $this->get(route('senior-citizens.index', ['age' => '90-100']))
+            ->assertViewHas('seniorCitizens', fn ($rows) => $rows->modelKeys() === [$records[100], $records[90]]);
+    }
+
     public function test_order_changes_immediately_and_reset_restores_the_unfiltered_registry(): void
     {
         $this->actingAs(User::factory()->create());

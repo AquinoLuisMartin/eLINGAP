@@ -1,3 +1,9 @@
+<p align="center">
+  <a href="https://laravel.com">
+    <img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel logo">
+  </a>
+</p>
+
 # eLINGAP: AN INTEGRATED WEB-BASED RECORDS MANAGEMENT AND AUTOMATED SMS NOTIFICATION SYSTEM FOR THE OFFICE OF THE SENIOR CITIZENS AFFAIRS
 
 eLINGAP is a web-based staff portal for the Office of the Senior Citizens Affairs (OSCA) of Santa Maria, Bulacan. It brings senior citizen records, OSCA ID issuance, benefits and payouts, reporting, and SMS notifications into one workspace.

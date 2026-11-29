@@ -47,7 +47,7 @@
                     </div>
                     <div class="field-label min-w-0"><label data-select-label>Age group</label><x-select label="Age group" name="age" wire:model.live="age">
                             <option value="">All ages</option>
-                            @foreach (['60-69', '70-79', '80+'] as $ageOption)
+                            @foreach (array_keys(\App\Services\SeniorCitizens\RegistrySearch::AGE_RANGES) as $ageOption)
                                 <option wire:key="registry-age-{{ $ageOption }}" value="{{ $ageOption }}">{{ $ageOption }}</option>
                             @endforeach
                         </x-select>
