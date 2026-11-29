@@ -1,9 +1,9 @@
 @extends('layouts.app')
 
 @section('content')
-<x-workspace-navigation section="payouts" />
+<x-workspace-navigation section="payouts" active="payout-schedules.history" />
 <x-staff.page-header :title="$schedule->reference_number" :description="$schedule->program->name">
-    <a class="primary-button" href="{{ route('payout-schedules.index') }}">Back to schedules</a>
+    <a class="primary-button" href="{{ route('payout-schedules.history') }}">Back to history</a>
 </x-staff.page-header>
 <section class="panel mb-5">
     <dl class="workspace-detail-grid">

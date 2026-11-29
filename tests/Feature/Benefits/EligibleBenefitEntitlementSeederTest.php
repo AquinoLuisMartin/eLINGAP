@@ -24,10 +24,9 @@ class EligibleBenefitEntitlementSeederTest extends TestCase
 
         $this->seed(EligibleBenefitEntitlementSeeder::class);
 
-        $this->assertDatabaseCount('benefit_entitlements', 5);
+        $this->assertDatabaseCount('benefit_entitlements', 4);
         foreach ([
-            ['december-assistance', '2026', 500],
-            ['lgu-age-90', 'AGE-90', 5000],
+            ['december-assistance-90', '2026', 5000],
             ['national-social-pension', '2026-Q4', null],
             ['local-social-pension', '2026-H2', 500],
             ['national-milestones', 'AGE-90', 10000],
@@ -41,7 +40,7 @@ class EligibleBenefitEntitlementSeederTest extends TestCase
         $this->assertDatabaseCount('benefit_payments', 0);
         $this->assertDatabaseCount('payouts', 0);
         $this->assertDatabaseCount('beneficiaries', 0);
-        $this->assertDatabaseHas('programs', ['benefit_code' => 'lgu-age-90', 'status' => 'UPCOMING']);
+        $this->assertDatabaseHas('programs', ['benefit_code' => 'december-assistance-90', 'status' => 'UPCOMING']);
     }
 
     #[TestWith(['verified_at', null])]
@@ -75,9 +74,9 @@ class EligibleBenefitEntitlementSeederTest extends TestCase
 
         $this->seed(EligibleBenefitEntitlementSeeder::class);
 
-        $this->assertDatabaseCount('benefit_entitlements', 5);
+        $this->assertDatabaseCount('benefit_entitlements', 4);
         $this->assertDatabaseHas('benefit_entitlements', ['id' => $entry->id, 'status' => 'CLAIMED', 'amount' => 750]);
-        $this->assertSame('06-30', $entry->fresh()->rule_snapshot['cutoff']);
+        $this->assertSame(90, $entry->fresh()->rule_snapshot['age_min']);
     }
 
     public function test_enforces_cutoff_and_classifications_without_inventing_office_case_periods(): void

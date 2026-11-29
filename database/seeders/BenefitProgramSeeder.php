@@ -10,9 +10,7 @@ class BenefitProgramSeeder extends Seeder
     public function run(): void
     {
         $definitions = [
-            ['december-assistance', 'Annual December Senior Assistance', 'LGU', 500, ['cadence' => 'ANNUAL', 'cutoff' => '06-30', 'payout_month' => 12], true],
-            ['lgu-age-90', 'LGU Age 90 Cash Gift', 'LGU', 5000, ['cadence' => 'MILESTONE', 'milestones' => [90 => 5000]], false],
-            ['lgu-age-100', 'LGU Age 100 Cash Gift', 'LGU', 10000, ['cadence' => 'MILESTONE', 'milestones' => [100 => 10000]], false],
+            ...DecemberAssistanceSeeder::programs(),
             ['national-social-pension', 'National Social Pension', 'NATIONAL', null, ['cadence' => 'QUARTERLY'], false],
             ['local-social-pension', 'Localized Social Pension', 'LGU', 500, ['cadence' => 'SEMIANNUAL'], true],
             ['october-assistance', 'Paglingap kay Lolo at Lola', 'LGU', null, ['cadence' => 'ANNUAL', 'payout_month' => 10, 'october_conditions' => true], false],

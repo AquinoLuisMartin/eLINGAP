@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Program;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -60,6 +61,10 @@ class ReferenceData
             foreach (self::COLUMNS as $table => $columns) {
                 $summary[$table] = ['missing' => 0, 'existing' => 0];
                 foreach ($data[$table] as $row) {
+                    if (in_array($table, ['programs', 'sms_templates'], true)
+                        && (Program::isRetiredDecemberName($row['name']) || isset(Program::RETIRED_DECEMBER_PROGRAMS[$row['benefit_code'] ?? '']))) {
+                        continue;
+                    }
                     $query = DB::table($table);
                     match ($table) {
                         'barangays' => $query->where(fn ($query) => $query->where('code', $row['code'])->orWhere('name', $row['name'])),

@@ -7,11 +7,13 @@ use App\Models\AuditLog;
 use App\Models\Barangay;
 use App\Models\Beneficiary;
 use App\Models\BenefitEntitlement;
+use App\Models\PayoutSchedule;
 use App\Models\Program;
 use App\Models\SeniorCitizen;
 use App\Models\SystemConfiguration;
 use App\Models\User;
 use App\Services\Benefits\BenefitAssignment;
+use App\Services\Benefits\SeniorEligibilityRecord;
 use App\Services\SeniorCitizens\IdCardLayout;
 use App\Services\SeniorCitizens\IdCredential;
 use App\Services\SeniorCitizens\IdOfficials;
@@ -21,6 +23,7 @@ use Dompdf\Options;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
@@ -60,6 +63,41 @@ class OscaConsultationTest extends TestCase
             ->assertSee('SYN-CLAIMED')->assertSee('>Claimed</td>', false)
             ->assertDontSee('SYN-PENDING')->assertDontSee('SYN-UNCLAIMED')->assertDontSee('SYN-UNPAID');
         $this->assertDatabaseCount('benefit_entitlements', 4);
+    }
+
+    public function test_age_milestones_show_live_eligibility_and_only_expanded_centenarian_claims(): void
+    {
+        $this->travelTo(now()->setDate(2026, 11, 28)->setTime(12, 0));
+        $this->actingAs(User::factory()->create());
+        $senior = $this->senior(['birth_date' => '1936-11-29']);
+        $expanded = $this->program(Program::EXPANDED_CENTENARIANS);
+        $local = $this->program('december-assistance-90');
+        foreach ([[$expanded, 80], [$local, 90]] as [$program, $age]) {
+            $senior->benefitEntitlements()->create([
+                'program_id' => $program->id, 'status' => 'CLAIMED', 'period_key' => 'AGE-'.$age, 'milestone_age' => $age,
+                'eligibility_on' => today(), 'amount' => 10000, 'rule_snapshot' => [],
+            ]);
+        }
+        $legacy = PayoutSchedule::create([
+            'program_id' => $expanded->id, 'reference_number' => 'SYN-LEGACY-MILESTONE', 'scheduled_on' => '2021-12-01',
+            'status' => 'COMPLETED', 'amount' => 10000, 'created_by' => auth()->id(),
+        ]);
+        $legacy->payouts()->create(['senior_citizen_id' => $senior->id, 'status' => 'RELEASED', 'amount' => 10000]);
+        $page = route('senior-citizens.show', [$senior, 'section' => 'milestones']);
+
+        $this->get($page)->assertOk()->assertSeeInOrder(['>80</span>', '>Claimed</span>', '>85</span>', '>Claimed</span>', '>90</span>', '>Upcoming</span>', '>95</span>', '>100</span>'], false)
+            ->assertDontSee('90+</span>', false)->assertSee('Nov 29, 2026');
+
+        $this->travel(1)->day();
+        $this->get($page)->assertOk()->assertSeeInOrder(['>90</span>', '>Eligible</span>', '>95</span>'], false);
+
+        $this->travel(1)->year();
+        $this->travel(1)->day();
+        $this->get($page)->assertOk()->assertSeeInOrder(['>90</span>', '>Claim window closed</span>', '>95</span>'], false);
+
+        $senior->update(['status' => 'TRANSFERRED']);
+        $this->get($page)->assertOk()->assertSeeInOrder(['>80</span>', '>Claimed</span>', '>85</span>', '>Claimed</span>', '>90</span>', '>Not eligible</span>'], false);
+        $this->assertDatabaseCount('benefit_entitlements', 2);
     }
 
     public function test_registration_requires_contact_even_with_a_representative_number(): void
@@ -118,9 +156,9 @@ class OscaConsultationTest extends TestCase
     public function test_masterlist_sorts_program_names_and_rejects_sql_sort_input(): void
     {
         $this->actingAs(User::factory()->create());
-        $first = $this->senior();
+        $first = $this->senior(['is_indigent' => true, 'classification_verified_at' => now()]);
         $second = $this->senior();
-        app(BenefitAssignment::class)->assign($first, $this->program('tss'));
+        app(BenefitAssignment::class)->assign($first, $this->program(Program::OCTOBER));
         app(BenefitAssignment::class)->assign($second, $this->program('december-assistance'));
 
         $this->get(route('senior-citizens.index', ['sort' => 'benefits', 'direction' => 'asc']))
@@ -148,8 +186,8 @@ class OscaConsultationTest extends TestCase
     {
         $staff = User::factory()->create();
         $this->actingAs($staff);
-        $senior = $this->senior();
-        $program = $this->program();
+        $senior = $this->senior(['is_indigent' => true, 'classification_verified_at' => now()]);
+        $program = $this->program(Program::OCTOBER);
 
         $component = Livewire::test(SeniorRecord::class, ['seniorId' => $senior->id])->set('programId', (string) $program->id)->call('reviewAssignment')->assertHasNoErrors()->assertSee($program->name);
         $this->assertDatabaseCount('beneficiaries', 0);
@@ -174,19 +212,43 @@ class OscaConsultationTest extends TestCase
         $this->assertNull($senior->fresh()->classification_verified_at);
     }
 
-    public function test_staff_must_select_only_one_pension_classification(): void
+    public function test_classification_form_shows_only_bedridden_and_indigent(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $senior = $this->senior(['has_national_pension' => true]);
+        $component = Livewire::test(SeniorRecord::class, ['seniorId' => $senior->id])
+            ->set('programId', (string) $this->program(Program::OCTOBER)->id)
+            ->assertSee('Bedridden')->assertSee('Indigent')
+            ->assertDontSee('Receives national pension')->assertDontSee('Receives local pension')->assertDontSee('Choose only one social pension.');
+
+        $component->set('classifications.has_local_pension', true)
+            ->call('reviewClassifications')->assertHasErrors('classifications')->assertSet('classificationReview', null)
+            ->set('classifications', ['is_bedridden' => false, 'is_indigent' => true])
+            ->call('reviewClassifications')->call('saveClassifications')->assertHasNoErrors();
+        $this->assertTrue($senior->fresh()->is_indigent);
+        $this->assertTrue($senior->fresh()->has_national_pension);
+        $this->assertFalse($senior->fresh()->has_local_pension);
+    }
+
+    #[TestWith([Program::TSS, 'unsupported.docx', 'application/zip', 1])]
+    #[TestWith([Program::NATIONAL_PENSION, 'oversized.pdf', 'application/pdf', 10241])]
+    #[TestWith([Program::TSS, 'disguised.pdf', 'image/gif', 1])]
+    public function test_benefit_upload_shows_requirements_and_rejects_invalid_files(string $code, string $filename, string $mime, int $size): void
     {
         $this->actingAs(User::factory()->create());
         $senior = $this->senior();
-        $component = Livewire::test(SeniorRecord::class, ['seniorId' => $senior->id])
-            ->set('classifications.has_national_pension', true)->set('classifications.has_local_pension', true)
-            ->call('reviewClassifications')->assertHasErrors('pension')->assertSet('classificationReview', null);
-        $this->assertFalse($senior->fresh()->has_national_pension);
-        $this->assertFalse($senior->fresh()->has_local_pension);
+        $program = $this->program($code);
+        $automaticProgram = $this->program('december-assistance');
+        app(BenefitAssignment::class)->assign($senior, $automaticProgram);
 
-        $component->set('classifications.has_local_pension', false)->call('reviewClassifications')->call('saveClassifications')->assertHasNoErrors();
-        $this->assertTrue($senior->fresh()->has_national_pension);
-        $this->assertFalse($senior->fresh()->has_local_pension);
+        Livewire::test(SeniorRecord::class, ['seniorId' => $senior->id])
+            ->assertSeeHtml('<li>'.e($automaticProgram->name).'</li>')
+            ->set('programId', (string) $program->id)
+            ->assertSee('Supported formats: JPG, PNG, PDF, WEBP. Maximum file size: 10 MB.')
+            ->set('document', UploadedFile::fake()->create($filename, $size, $mime))
+            ->assertHasErrors('document')->assertSet('assignmentReview', null);
+
+        $this->assertDatabaseEmpty('senior_citizen_documents');
     }
 
     #[TestWith(['has_national_pension', Program::LOCAL_PENSION])]
@@ -197,25 +259,33 @@ class OscaConsultationTest extends TestCase
         $senior = $this->senior([$existing => true]);
         $program = $this->program($oppositeProgram);
 
-        Livewire::test(SeniorRecord::class, ['seniorId' => $senior->id])
-            ->assertSeeHtml('value="'.$program->id.'" disabled')
+        $component = Livewire::test(SeniorRecord::class, ['seniorId' => $senior->id]);
+        if ($oppositeProgram === Program::NATIONAL_PENSION) {
+            $component->assertSeeHtml('value="'.$program->id.'" disabled');
+        } else {
+            $component->assertDontSeeHtml('value="'.$program->id.'"');
+        }
+        $component
             ->set('programId', (string) $program->id)->call('reviewAssignment')->assertHasErrors('programId');
         $this->post(route('programs.beneficiaries.store', $program), ['program_id' => $program->id, 'senior_citizen_id' => $senior->id, 'enrolled_on' => today()->toDateString()])
             ->assertSessionHasErrors('programId');
         $this->assertDatabaseEmpty('beneficiaries');
     }
 
-    public function test_confirmation_rechecks_for_a_conflicting_pension_assignment_after_review(): void
+    public function test_service_rejects_a_conflicting_pension_classification(): void
     {
         $this->actingAs(User::factory()->create());
         $senior = $this->senior();
         $program = $this->program(Program::NATIONAL_PENSION);
-        $component = Livewire::test(SeniorRecord::class, ['seniorId' => $senior->id])
-            ->set('classifications.has_local_pension', true)->call('reviewClassifications')->assertHasNoErrors();
-
+        $senior->documents()->create(['document_type' => 'NATIONAL_PENSION_SUPPORT', 'path' => 'synthetic-pension.pdf', 'original_name' => 'synthetic-pension.pdf', 'mime_type' => 'application/pdf', 'size' => 100, 'uploaded_by' => auth()->id()]);
         app(BenefitAssignment::class)->assign($senior, $program);
 
-        $component->call('saveClassifications')->assertHasErrors('pension');
+        try {
+            app(SeniorEligibilityRecord::class)->classify($senior, ['is_bedridden' => false, 'is_indigent' => false, 'has_local_pension' => true]);
+            $this->fail('The local pension classification should conflict with the national pension assignment.');
+        } catch (ValidationException $exception) {
+            $this->assertSame([BenefitAssignment::PENSION_CONFLICT], $exception->errors()['pension']);
+        }
         $this->assertFalse($senior->fresh()->has_local_pension);
         $this->assertSame($program->id, $senior->activeAssignments()->sole()->program_id);
     }
@@ -241,12 +311,11 @@ class OscaConsultationTest extends TestCase
     {
         $staff = User::factory()->create();
         $this->actingAs($staff);
-        $senior = $this->senior(['tss_request' => 'Synthetic existing office verification.',
+        $senior = $this->senior(['has_local_pension' => true, 'tss_request' => 'Synthetic existing office verification.',
             'tss_verified_at' => '2026-10-01 09:00:00', 'tss_verified_by' => $staff->id]);
 
         Livewire::test(SeniorRecord::class, ['seniorId' => $senior->id])
-            ->set('classifications.is_bedridden', true)->set('classifications.has_local_pension', true)
-            ->set('classifications.tss_request', 'Synthetic forged hidden note.')
+            ->set('classifications.is_bedridden', true)
             ->call('reviewClassifications')->call('saveClassifications')->assertHasNoErrors()
             ->assertDontSee('Confirm Classifications')->assertSee('Classifications saved successfully.');
 

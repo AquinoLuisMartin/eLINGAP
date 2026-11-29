@@ -17,7 +17,8 @@ class EligibleBenefitEntitlementSeeder extends Seeder
         $on = today();
         Program::query()->whereNotNull('benefit_code')->whereNotNull('benefit_rules')
             ->whereIn('status', ['ACTIVE', 'UPCOMING'])->orderBy('id')->each(function (Program $program) use ($eligibility, $on): void {
-                $rules = $program->benefit_rules;
+                $december = in_array($program->benefit_code, Program::DECEMBER_PROGRAMS, true);
+                $rules = $december ? $eligibility->rulesFor($program) : $program->benefit_rules;
                 $cycle = match ($rules['cadence'] ?? null) {
                     'ANNUAL', 'MILESTONE' => (string) $on->year,
                     'QUARTERLY' => $on->year.'-Q'.$on->quarter,
@@ -31,12 +32,15 @@ class EligibleBenefitEntitlementSeeder extends Seeder
                 }
                 $periods = $eligibility->periods($rules, $on, $cycle);
                 $snapshot = [...$rules, 'government_level' => $program->government_level, 'program_name' => $program->name];
-                $created = DB::transaction(function () use ($program, $eligibility, $on, $periods, $rules, $snapshot): int {
+                $created = DB::transaction(function () use ($program, $eligibility, $on, $periods, $rules, $snapshot, $december, $cycle): int {
                     $created = 0;
                     SeniorCitizen::query()->where('status', 'VERIFIED')->whereNotNull('verified_at')
                         ->whereNotNull('osca_id_number')->whereNotNull('id_generated_at')
                         ->whereNull('died_on')->whereNull('death_declared_at')
-                        ->select(['id', 'status', 'verified_at', 'osca_id_number', 'id_generated_at', 'birth_date',
+                        ->when($december, fn ($query) => $query
+                            ->whereNotExists($eligibility->decemberClaims($cycle)->selectRaw('1')->whereColumn('senior_citizen_id', 'senior_citizens.id'))
+                            ->whereNotExists($eligibility->legacyDecemberClaims($cycle)->selectRaw('1')->whereColumn('senior_citizen_id', 'senior_citizens.id')))
+                        ->select(['id', 'status', 'verified_at', 'osca_id_number', 'id_generated_at', 'birth_date', 'died_on', 'death_declared_at',
                             'classification_verified_at', 'is_bedridden', 'is_indigent', 'has_national_pension', 'has_local_pension',
                             'tss_verified_at', 'tss_request'])
                         ->chunkById(200, function ($seniors) use ($program, $eligibility, $on, $periods, $rules, $snapshot, &$created): void {

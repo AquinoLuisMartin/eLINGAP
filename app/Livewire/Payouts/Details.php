@@ -2,10 +2,10 @@
 
 namespace App\Livewire\Payouts;
 
-use App\Enums\BenefitStatus;
 use App\Models\BenefitEntitlement;
 use App\Models\BenefitSchedule;
 use App\Models\Payout;
+use App\Models\Program;
 use App\Services\Benefits\BenefitEligibility;
 use App\Services\Benefits\BenefitPayments;
 use Illuminate\Support\Facades\Gate;
@@ -78,7 +78,7 @@ class Details extends Component
         Gate::authorize('manage', BenefitSchedule::class);
         $entry = $this->record();
         if (! $entry instanceof BenefitEntitlement || ! $this->canClaim($entry)) {
-            $this->showError('This payout is not approved and funded for release.');
+            $this->showError('Start the funded payout before recording a claim.');
 
             return;
         }
@@ -117,7 +117,7 @@ class Details extends Component
         ]);
         $entry = $this->record();
         if (! $entry instanceof BenefitEntitlement || ! $this->canClaim($entry)) {
-            $this->showError('This payout requires approval, available funding and a due payout date, and must not already be claimed.');
+            $this->showError('This payout must be ongoing and funded, and the benefit must be pending.');
 
             return;
         }
@@ -177,21 +177,25 @@ class Details extends Component
         }
         Gate::authorize('viewAny', BenefitSchedule::class);
 
-        return BenefitEntitlement::with(['seniorCitizen.barangay', 'program', 'schedule', 'payments' => fn ($query) => $query->latest('paid_at')->latest('id'), 'payments.recordedBy'])->findOrFail($this->payoutId);
+        return BenefitEntitlement::with(['seniorCitizen.barangay', 'program', 'schedule.program', 'payments' => fn ($query) => $query->latest('paid_at')->latest('id'), 'payments.recordedBy'])->findOrFail($this->payoutId);
     }
 
     private function canClaim(BenefitEntitlement $entry): bool
     {
+        $eligibility = app(BenefitEligibility::class);
+
         return Gate::allows('manage', BenefitSchedule::class)
-            && in_array($entry->status, [BenefitStatus::Unpaid, BenefitStatus::Unclaimed], true)
-            && $entry->reviewed_at !== null
+            && $entry->schedule?->claimIsPending($entry->status)
+            && $eligibility->recipientClearedForClaim($entry->schedule, $entry)
             && $entry->amount > 0
-            && $entry->schedule?->status === 'APPROVED'
-            && $entry->schedule->scheduled_at->lte(now())
+            && $entry->schedule->canProcess()
             && $entry->program->status === 'ACTIVE'
             && $entry->payments->whereNull('reversed_at')->isEmpty()
             && round((float) $entry->schedule->entitlements()->sum('amount'), 2) <= (float) $entry->schedule->available_funds
-            && app(BenefitEligibility::class)->reason($entry->seniorCitizen, $entry->rule_snapshot, isset($entry->rule_snapshot['claim_window_months']) ? now()->startOfDay() : $entry->eligibility_on, $entry->milestone_age) === null;
+            && $eligibility->reason($entry->seniorCitizen, $entry->rule_snapshot, isset($entry->rule_snapshot['claim_window_months']) ? now()->startOfDay() : $entry->eligibility_on, $entry->milestone_age) === null
+            && $eligibility->mergedDecemberReason($entry->schedule, $entry->seniorCitizen, $entry) === null
+            && (! in_array($entry->program->benefit_code, Program::DECEMBER_PROGRAMS, true)
+                || ! $eligibility->hasDecemberClaim($entry->seniorCitizen, $eligibility->decemberClaimYear($entry)));
     }
 
     public function render()

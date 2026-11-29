@@ -12,7 +12,7 @@
                 <x-select id="messaging-payout" label="Scheduled payout" name="benefit_schedule_id">
                     <option value="">General broadcast</option>
                     @foreach ($payoutSchedules as $payout)
-                        <option value="{{ $payout->id }}" @selected($selectedPayout?->id === $payout->id)>{{ $payout->program->name }} / {{ $payout->reference_number }} / {{ $payout->payoutWindow() }} / {{ $payout->location }} / {{ $payout->status }}</option>
+                        <option value="{{ $payout->id }}" @selected($selectedPayout?->id === $payout->id)>{{ $payout->program->name }} / {{ $payout->reference_number }} / {{ $payout->payoutWindow() }} / {{ $payout->location }} / {{ $payout->workflowLabel() }}</option>
                     @endforeach
                 </x-select>
 

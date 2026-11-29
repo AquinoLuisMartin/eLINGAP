@@ -85,13 +85,13 @@ class RegistryFiltersTest extends TestCase
             ->assertViewHas('seniorCitizens', fn ($records) => $records->modelKeys() === [$transferred->id, $deceased->id, $verified->id]);
     }
 
-    public function test_program_filter_counts_and_paginates_only_resolved_active_assignments(): void
+    public function test_program_filter_counts_and_paginates_active_assignments(): void
     {
         $this->actingAs(User::factory()->create());
         $barangay = Barangay::create(['name' => 'Synthetic North', 'code' => 'SYN-N']);
         $this->seed(BenefitProgramSeeder::class);
-        $program = Program::where('benefit_code', 'lgu-age-100')->sole();
-        $other = Program::where('benefit_code', 'lgu-age-90')->sole();
+        $program = Program::where('benefit_code', 'december-assistance-100')->sole();
+        $other = Program::where('benefit_code', 'december-assistance-90')->sole();
         $assign = fn (SeniorCitizen $senior, Program $program, string $status = 'ACTIVE') => Beneficiary::create([
             'senior_citizen_id' => $senior->id, 'program_id' => $program->id, 'status' => $status, 'enrolled_on' => today(),
         ]);
@@ -106,23 +106,24 @@ class RegistryFiltersTest extends TestCase
         $conflict = $this->senior($barangay);
         $assign($conflict, $program);
         $assign($conflict, $other);
+        array_unshift($matching, $conflict->id);
         $assign($this->senior($barangay), $program, 'INACTIVE');
         $otherSenior = $this->senior($barangay);
         $assign($otherSenior, $other);
         $this->senior($barangay);
 
-        $counts = ['Total registry' => 16, 'Age 60–69' => 1, 'Age 70–79' => 1, 'Age 80+' => 14];
+        $counts = ['Total registry' => 17, 'Age 60–69' => 2, 'Age 70–79' => 1, 'Age 80+' => 14];
         $this->get(route('senior-citizens.index', ['program_id' => $program->id]))->assertOk()
             ->assertViewHas('counts', $counts)
             ->assertViewHas('seniorCitizens', fn ($rows) => $rows->modelKeys() === array_slice($matching, 0, 15));
 
         Livewire::test(Index::class)->call('gotoPage', 2)->set('programId', (string) $program->id)
             ->assertSet('paginators.page', 1)->assertViewHas('counts', $counts)
-            ->assertViewHas('seniorCitizens', fn ($rows) => $rows->total() === 16 && $rows->lastPage() === 2 && $rows->modelKeys() === array_slice($matching, 0, 15))
+            ->assertViewHas('seniorCitizens', fn ($rows) => $rows->total() === 17 && $rows->lastPage() === 2 && $rows->modelKeys() === array_slice($matching, 0, 15))
             ->call('nextPage')->assertSet('paginators.page', 2)->assertViewHas('counts', $counts)
-            ->assertViewHas('seniorCitizens', fn ($rows) => $rows->modelKeys() === [$matching[15]])
+            ->assertViewHas('seniorCitizens', fn ($rows) => $rows->modelKeys() === array_slice($matching, 15))
             ->set('programId', (string) $other->id)->assertSet('paginators.page', 1)
-            ->assertViewHas('seniorCitizens', fn ($rows) => $rows->total() === 1 && $rows->lastPage() === 1 && $rows->modelKeys() === [$otherSenior->id]);
+            ->assertViewHas('seniorCitizens', fn ($rows) => $rows->total() === 2 && $rows->lastPage() === 1 && $rows->modelKeys() === [$otherSenior->id, $conflict->id]);
     }
 
     public function test_current_filters_survive_navigation_to_a_record(): void

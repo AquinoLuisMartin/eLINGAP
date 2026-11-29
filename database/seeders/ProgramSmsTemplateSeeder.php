@@ -19,8 +19,8 @@ class ProgramSmsTemplateSeeder extends Seeder
                         'december-assistance' => 'Pamamahagi ng taunang tulong pinansyal sa mga nakumpirmang benepisyaryo ngayong Disyembre.',
                         'tss' => 'Pagsusuri ng inyong kahilingan para sa tulong pinansyal.',
                         'national-milestones' => 'Pagpapatunay ng edad at pagproseso ng cash gift para sa mga kwalipikadong senior.',
-                        'lgu-age-90' => 'Pagpapatunay ng edad at pagproseso ng cash gift para sa mga kwalipikadong 90 taong gulang.',
-                        'lgu-age-100' => 'Pagpapatunay ng edad at pagproseso ng cash gift para sa mga kwalipikadong 100 taong gulang.',
+                        'december-assistance-90' => 'Pamamahagi ng tulong pinansyal ngayong Disyembre sa mga kwalipikadong 90 taong gulang.',
+                        'december-assistance-100' => 'Pamamahagi ng tulong pinansyal ngayong Disyembre sa mga kwalipikadong 100 taong gulang.',
                         'provincial-centenarian' => 'Pagpapatunay para sa cash gift at grocery assistance ng mga kwalipikadong centenarian.',
                         'national-social-pension' => 'Pagpapatunay ng kwalipikasyon at talaan para sa payout ng pambansang social pension.',
                         'local-social-pension' => 'Pagpapatunay ng kwalipikasyon at talaan para sa payout ng lokal na social pension.',
@@ -29,7 +29,7 @@ class ProgramSmsTemplateSeeder extends Seeder
                     };
                     $documents = match ($program->benefit_code) {
                         'tss' => ' at mga dokumentong sumusuporta sa kahilingan',
-                        'national-milestones', 'lgu-age-90', 'lgu-age-100', 'provincial-centenarian' => ' at patunay ng kapanganakan',
+                        'national-milestones', 'december-assistance-90', 'december-assistance-100', 'provincial-centenarian' => ' at patunay ng kapanganakan',
                         'october-assistance' => ' at mga dokumentong nagpapatunay ng kalagayan',
                         default => '',
                     };

@@ -1,90 +1,73 @@
-<div class="space-y-6" x-data @program-editor-opened.window="$nextTick(() => { $refs.editor.scrollIntoView({ block: 'start' }); $refs.editor.focus({ preventScroll: true }); })">
-    @php
-        $frequencies = ['ANNUAL' => 'Annual', 'QUARTERLY' => 'Quarterly', 'SEMIANNUAL' => 'Every six months', 'MILESTONE' => 'Milestone ages', 'ON_DEMAND' => 'Upon request'];
-        $levels = ['LGU' => 'Local government', 'PROVINCIAL' => 'Provincial government', 'NATIONAL' => 'National government'];
-    @endphp
-    <x-staff.page-header title="Program rules" />
-    @if ($notice)<x-feedback>{{ $notice }}</x-feedback>@endif
-    <x-benefit-errors />
-    <section class="flex flex-col gap-4" aria-labelledby="program-directory-heading">
-        <div class="flex flex-col gap-1">
-            <h3 id="program-directory-heading" class="text-lg font-semibold">Program directory <span class="ml-2 text-sm font-normal text-[var(--muted)]">{{ $programs->count() }} programs</span></h3>
-            @if ($programs->contains('provisional', true))<p class="text-sm text-[var(--muted)]">Provisional programs require staff clarification before scheduling.</p>@endif
-        </div>
-        <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            @forelse ($programs as $program)
-                <article wire:key="benefit-program-{{ $program->id }}" @class(['flex min-w-0 flex-col gap-5 rounded-lg border bg-[var(--white)] p-5', 'border-[var(--line)]' => $editing !== $program->id, 'border-blue-600 ring-1 ring-blue-600 dark:border-blue-400 dark:ring-blue-400' => $editing === $program->id]) aria-labelledby="program-title-{{ $program->id }}">
-                    <div class="flex flex-col gap-3">
-                        <div class="flex flex-wrap items-center justify-between gap-2"><x-badge :status="$program->status" />@if ($editing === $program->id)<span class="text-xs font-medium text-blue-700 dark:text-blue-300">Editing</span>@endif</div>
-                        <h4 id="program-title-{{ $program->id }}" class="break-words text-base font-semibold leading-snug text-[var(--ink)]">{{ $program->name }}</h4>
-                        <p class="text-sm text-[var(--muted)]">{{ $levels[$program->government_level] ?? $program->government_level }}</p>
-                    </div>
-                    <dl class="grid gap-3 border-t border-[var(--line)] pt-4 text-sm">
-                        <div class="flex items-baseline justify-between gap-4"><dt class="text-[var(--muted)]">Frequency</dt><dd class="text-right font-medium">{{ $frequencies[$program->benefit_rules['cadence'] ?? 'ANNUAL'] ?? 'Not configured' }}</dd></div>
-                        <div class="flex items-baseline justify-between gap-4"><dt class="shrink-0 text-[var(--muted)]">Cash benefit</dt><dd class="text-right font-medium tabular-nums">{{ ($program->benefit_rules['cadence'] ?? null) === 'MILESTONE' ? 'Varies by milestone age' : ($program->default_amount ? 'PHP '.number_format((float) $program->default_amount, 2) : 'Set per funded schedule') }}</dd></div>
-                    </dl>
-                    <div class="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-4">
-                        @if ($program->provisional)<span class="ui-label">Provisional rules</span>@endif
-                        @can('manage', \App\Models\BenefitSchedule::class)<x-button variant="text" class="ml-auto" wire:click="edit({{ $program->id }})" wire:loading.attr="disabled" wire:target="edit,save,cancel" aria-controls="program-editor" aria-label="Configure {{ $program->name }}">Configure program</x-button>@endcan
-                    </div>
-                </article>
-            @empty
-                <div class="rounded-lg border border-[var(--line)] bg-[var(--white)] p-8 md:col-span-2 xl:col-span-3"><h4 class="font-semibold">No programs recorded</h4></div>
-            @endforelse
-        </div>
-        <p wire:loading wire:target="edit" class="text-sm text-[var(--muted)]" role="status">Loading program details...</p>
-    </section>
-    @can('manage', \App\Models\BenefitSchedule::class)
-        <section id="program-editor" x-ref="editor" tabindex="-1" class="scroll-mt-24 rounded-lg border border-[var(--line)] bg-[var(--white)] focus-visible:outline-2 focus-visible:outline-blue-600" aria-labelledby="program-editor-heading">
-            <div class="flex flex-col gap-2 border-b border-[var(--line)] p-5 sm:p-6"><h3 id="program-editor-heading" class="text-lg font-semibold">{{ $editing ? 'Edit program' : 'Create program' }}</h3>@if ($editing)<p class="break-words text-sm text-[var(--muted)]">{{ $form['name'] }}</p>@endif</div>
-            <form wire:submit="save" class="flex flex-col gap-6 p-5 sm:p-6">
-                <fieldset class="grid min-w-0 gap-4 md:grid-cols-2">
-                    <legend class="mb-4 text-base font-semibold">Program details</legend>
-                    @foreach (['name' => 'Program name', 'agency' => 'Agency'] as $field => $label)
-                        <x-form-field wire:key="program-field-{{ $field }}" name="form.{{ $field }}" :label="$label" required>
-                            <input id="form-{{ $field }}" wire:model="form.{{ $field }}" maxlength="180" required aria-invalid="{{ $errors->has('form.'.$field) ? 'true' : 'false' }}" @error('form.'.$field) aria-describedby="form-{{ $field }}-error" @enderror>
-                        </x-form-field>
-                    @endforeach
-                    @foreach (['government_level' => ['Government level', $levels], 'status' => ['Status', ['UPCOMING' => 'Upcoming', 'ACTIVE' => 'Active', 'INACTIVE' => 'Inactive']]] as $field => [$label, $options])
-                        <x-form-field wire:key="program-field-{{ $field }}" name="form.{{ $field }}" :label="$label" required>
-                            <x-select id="form-{{ $field }}" :label="$label" wire:model="form.{{ $field }}" :aria-describedby="$errors->has('form.'.$field) ? 'form-'.$field.'-error' : null">@foreach ($options as $value => $text)<option value="{{ $value }}">{{ $text }}</option>@endforeach</x-select>
-                        </x-form-field>
-                    @endforeach
-                </fieldset>
-                <fieldset class="grid min-w-0 gap-4 border-t border-[var(--line)] pt-5 md:grid-cols-2">
-                    <legend class="px-1 text-base font-semibold">Benefit amounts and timing</legend>
-                    <x-form-field name="form.cadence" label="Benefit frequency" required>
-                        <x-select id="form-cadence" label="Benefit frequency" wire:model.live="form.cadence" :aria-describedby="$errors->has('form.cadence') ? 'form-cadence-error' : null">@foreach ($frequencies as $value => $label)<option wire:key="cadence-{{ $value }}" value="{{ $value }}">{{ $label }}</option>@endforeach</x-select>
-                    </x-form-field>
-                    @foreach (['default_amount' => ['Default cash amount (optional)', 'number', 'Blank = per-schedule amount.'], 'cutoff' => ['Verification cutoff (optional)', 'text', 'MM-DD.'], 'payout_month' => ['Payout month (optional)', 'number', '1 = January; 12 = December.'], 'claim_window_months' => ['Milestone claim window (optional)', 'number', '1-120 months.']] as $field => [$label, $type, $hint])
-                        <x-form-field wire:key="program-field-{{ $field }}" name="form.{{ $field }}" :label="$label" :hint="$hint">
-                            <input id="form-{{ $field }}" wire:model="form.{{ $field }}" type="{{ $type }}" @if($field === 'default_amount') step="0.01" min="0.01" max="9999999999.99" @elseif($field === 'payout_month') min="1" max="12" @elseif($field === 'claim_window_months') min="1" max="120" @endif aria-invalid="{{ $errors->has('form.'.$field) ? 'true' : 'false' }}" aria-describedby="form-{{ $field }}-help{{ $errors->has('form.'.$field) ? ' form-'.$field.'-error' : '' }}">
-                        </x-form-field>
-                    @endforeach
-                    @if ($form['cadence'] === 'MILESTONE')
-                        <x-form-field name="form.milestones" label="Milestone ages and cash amounts" hint="One age:amount per line (e.g. 80:10000). Ages: 60-120." class="md:col-span-2">
-                            <textarea id="form-milestones" wire:model="form.milestones" rows="5" maxlength="1000" aria-invalid="{{ $errors->has('form.milestones') ? 'true' : 'false' }}" aria-describedby="form-milestones-help{{ $errors->has('form.milestones') ? ' form-milestones-error' : '' }}"></textarea>
-                        </x-form-field>
-                    @endif
-                </fieldset>
-                <fieldset class="grid min-w-0 gap-4 border-t border-[var(--line)] pt-5 md:grid-cols-2">
-                    <legend class="px-1 text-base font-semibold">Eligibility requirements</legend>
-                    @foreach (['october_conditions' => 'Requires bedridden, indigent, and neither pension', 'office_review' => 'Requires office request and verification', 'groceries' => 'Includes groceries', 'provisional' => 'Rules remain provisional'] as $field => $label)
-                        <div wire:key="rule-{{ $field }}"><label class="flex items-start gap-3 text-sm"><input class="mt-0.5" type="checkbox" wire:model="form.{{ $field }}"> <span>{{ $label }}</span></label>@error('form.'.$field)<p class="field-error" role="alert">{{ $message }}</p>@enderror</div>
-                    @endforeach
-                </fieldset>
-                <div class="flex flex-col gap-3 rounded-lg border border-[var(--line)] p-4">
-                    <label class="flex items-start gap-3 text-sm"><input class="mt-0.5" type="checkbox" wire:model="historicalClaimsChecked" @error('historicalClaimsChecked') aria-describedby="historical-claims-error" @enderror> <span>I reviewed historical claims and confirm these rules.</span></label>
+<div class="space-y-5">
+    <x-staff.page-header title="Benefit Programs" />
+    @if (session('benefit_program_notice'))
+        <x-feedback>{{ session('benefit_program_notice') }}</x-feedback>
+    @endif
 
-                    @error('historicalClaimsChecked')<p id="historical-claims-error" class="field-error" role="alert">{{ $message }}</p>@enderror
+    <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        @forelse ($programs as $program)
+            @php
+                $rules = $eligibility->rulesFor($program);
+                $amount = $eligibility->defaultAmount($program);
+                $min = $rules['age_min'] ?? 60;
+                $max = $rules['age_max'] ?? null;
+                $ages = $rules['cadence'] === 'MILESTONE'
+                    ? 'Ages '.implode(', ', array_keys($rules['milestones'] ?? []))
+                    : ($min === $max ? 'Age '.$min : ($max ? "Ages {$min}–{$max}" : "Ages {$min} and older"));
+            @endphp
+            <article wire:key="benefit-program-{{ $program->id }}" class="flex min-w-0 flex-col gap-4 rounded-xl border border-[var(--line)] bg-[var(--white)] p-5" aria-labelledby="program-title-{{ $program->id }}">
+                <div class="space-y-2">
+                    <x-badge :status="$program->status" />
+                    <h2 id="program-title-{{ $program->id }}" class="text-base font-semibold">{{ $program->assignmentName() }}</h2>
+                    <p class="text-sm text-[var(--muted)]">{{ $program->agency }}</p>
                 </div>
-                <div class="flex flex-wrap items-center gap-3 border-t border-[var(--line)] pt-5">
-                    <x-button type="submit" wire:loading.attr="disabled" wire:target="save,edit,cancel">Save program</x-button>
-                    <x-button variant="secondary" wire:click="cancel" wire:loading.attr="disabled" wire:target="save,edit,cancel">{{ $editing ? 'Cancel editing' : 'Reset form' }}</x-button>
-                    <span wire:loading wire:target="save" class="text-sm text-[var(--muted)]" role="status">Saving program...</span>
-                    <span wire:loading wire:target="cancel" class="text-sm text-[var(--muted)]" role="status">Resetting form...</span>
-                </div>
-            </form>
-        </section>
-    @endcan
+                <dl class="grid gap-3 border-t border-[var(--line)] pt-4 text-sm">
+                    <div class="grid grid-cols-[1fr_2fr] gap-3">
+                        <dt class="text-[var(--muted)]">Eligibility</dt>
+                        <dd>
+                            {{ $ages }}
+                            @if ($rules['local_resident'] ?? false)<div>Verified Santa Maria residents</div>@endif
+                            @if ($rules['october_conditions'] ?? false)<div>Verified as bedridden or indigent</div>@endif
+                            @if ($rules['office_review'] ?? false)<div>Hospitalization or prior confinement verified</div>@endif
+                            @if ($label = $eligibility->documentLabel($rules['document_type'] ?? null))<div>{{ $label }} required</div>@endif
+                            @if (isset($rules['claim_window_months']))<div>{{ $rules['claim_window_months'] }}-month claim window</div>@endif
+                            @if (isset($rules['cutoff']))<div>Verified by {{ \Illuminate\Support\Carbon::parse('2000-'.$rules['cutoff'])->format('M j') }}</div>@endif
+                        </dd>
+                    </div>
+                    <div class="grid grid-cols-[1fr_2fr] gap-3">
+                        <dt class="text-[var(--muted)]">Assignment</dt><dd>{{ $rules['enrolled_only'] ? 'Manual' : 'Automatic' }}</dd>
+                    </div>
+                    <div class="grid grid-cols-[1fr_2fr] gap-3">
+                        <dt class="text-[var(--muted)]">Frequency</dt><dd>{{ \App\Services\Benefits\BenefitEligibility::FREQUENCIES[$rules['cadence']] ?? 'Set by program' }}</dd>
+                    </div>
+                    <div class="grid grid-cols-[1fr_2fr] gap-3">
+                        <dt class="text-[var(--muted)]">Payout month</dt>
+                        <dd>{{ isset($rules['payout_month']) ? today()->startOfYear()->month((int) $rules['payout_month'])->monthName : 'Set by schedule' }}</dd>
+                    </div>
+                    <div class="grid grid-cols-[1fr_2fr] gap-3">
+                        <dt class="text-[var(--muted)]">Benefit amount</dt>
+                        <dd class="font-medium tabular-nums">
+                            @if ($rules['cadence'] === 'MILESTONE')
+                                @forelse (collect($rules['milestones'] ?? [])->groupBy(fn ($cash) => (string) (float) $cash, preserveKeys: true) as $cash => $milestones)
+                                    <div>PHP {{ number_format((float) $cash, 2) }} at {{ $milestones->keys()->join(', ') }}</div>
+                                @empty
+                                    Set per schedule
+                                @endforelse
+                            @else
+                                {{ $amount ? 'PHP '.number_format((float) $amount, 2) : 'Set per schedule' }}
+                            @endif
+                            @if ($rules['groceries'] ?? false)<div>Plus groceries</div>@endif
+                        </dd>
+                    </div>
+                </dl>
+                @can('manage', \App\Models\BenefitSchedule::class)
+                    <div class="mt-auto border-t border-[var(--line)] pt-3 text-right">
+                        <a class="text-button" href="{{ route('benefits.programs.edit', $program) }}" aria-label="Edit {{ $program->assignmentName() }}">Edit program</a>
+                    </div>
+                @endcan
+            </article>
+        @empty
+            <p class="rounded-xl border border-[var(--line)] bg-[var(--white)] p-5 md:col-span-2 xl:col-span-3">No programs recorded.</p>
+        @endforelse
+    </div>
 </div>

@@ -101,7 +101,7 @@ class PayoutReleaseTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['action' => 'payout.reversed', 'auditable_id' => $payout->id]);
     }
 
-    public function test_schedule_creates_payouts_only_for_active_verified_beneficiaries(): void
+    public function test_legacy_schedule_submission_redirects_to_the_unified_workflow(): void
     {
         $payout = $this->payout();
         $program = $payout->schedule->program;
@@ -113,13 +113,11 @@ class PayoutReleaseTest extends TestCase
 
         $this->actingAs($this->user('OSCA_STAFF'))->post(route('payout-schedules.store'), [
             'program_id' => $program->id, 'reference_number' => 'SCH-TEST-002', 'scheduled_on' => today()->toDateString(), 'amount' => 1500,
-        ])->assertRedirect();
+        ])->assertRedirect(route('payout-schedules.create', ['program_id' => $program->id]));
 
-        $schedule = PayoutSchedule::query()->where('reference_number', 'SCH-TEST-002')->firstOrFail();
-        $this->assertSame(1, $schedule->payouts()->count());
-        $this->assertDatabaseHas('payouts', ['payout_schedule_id' => $schedule->id, 'senior_citizen_id' => $payout->senior_citizen_id, 'amount' => 1500]);
-        $this->assertDatabaseCount('audit_logs', 1);
-        $this->assertDatabaseHas('audit_logs', ['user_id' => $schedule->created_by, 'action' => 'payout.schedule_created', 'auditable_id' => $schedule->id]);
+        $this->assertDatabaseCount('payout_schedules', 1);
+        $this->assertDatabaseCount('payouts', 1);
+        $this->assertDatabaseEmpty('benefit_payments');
     }
 
     public function test_payout_filters_update_results_and_reset_without_manual_submission(): void

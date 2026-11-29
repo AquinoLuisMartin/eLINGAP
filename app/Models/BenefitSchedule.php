@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\BenefitStatus;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Casts\Json;
@@ -15,7 +16,43 @@ class BenefitSchedule extends Model
 {
     protected function casts(): array
     {
-        return ['eligibility_on' => 'date', 'scheduled_at' => 'datetime', 'ends_at' => 'datetime', 'approved_at' => 'datetime', 'closed_at' => 'datetime', 'barangay_ids' => 'array', 'rule_snapshot' => 'array', 'allow_representative' => 'boolean', 'amount' => 'decimal:2', 'available_funds' => 'decimal:2'];
+        return ['eligibility_on' => 'date', 'scheduled_at' => 'datetime', 'ends_at' => 'datetime', 'approved_at' => 'datetime', 'published_at' => 'datetime', 'started_at' => 'datetime', 'closed_at' => 'datetime', 'barangay_ids' => 'array', 'rule_snapshot' => 'array', 'allow_representative' => 'boolean', 'amount' => 'decimal:2', 'available_funds' => 'decimal:2'];
+    }
+
+    public function isPublished(): bool
+    {
+        return $this->status === 'APPROVED';
+    }
+
+    public function isOngoing(): bool
+    {
+        return $this->isPublished() && ($this->started_at !== null || ($this->published_at === null && $this->scheduled_at->lte(now())));
+    }
+
+    public function canProcess(): bool
+    {
+        return $this->isOngoing() && $this->scheduled_at->lte(now());
+    }
+
+    public function claimIsPending(BenefitStatus $status): bool
+    {
+        return $status === $this->pendingClaimStatus() || ($this->published_at === null && $status === BenefitStatus::Unclaimed);
+    }
+
+    public function pendingClaimStatus(): BenefitStatus
+    {
+        return $this->published_at === null ? BenefitStatus::Unpaid : BenefitStatus::Pending;
+    }
+
+    public function workflowLabel(): string
+    {
+        return match ($this->status) {
+            'DRAFT' => 'Draft',
+            'APPROVED' => $this->isOngoing() ? 'Ongoing' : 'Scheduled',
+            'CLOSED' => 'Completed',
+            'CANCELLED' => 'Cancelled',
+            default => $this->status,
+        };
     }
 
     protected function barangayIds(): Attribute

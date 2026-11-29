@@ -97,9 +97,9 @@ Run the queue worker and scheduler in separate terminals.
 | Service | Local command | Purpose |
 | --- | --- | --- |
 | Queue worker | `php artisan queue:work database-atomic --queue=default --timeout=60` | Processes SMS delivery and benefit recipient preparation. |
-| Scheduler | `php artisan schedule:work` | Expires password recovery requests, prunes operational logs, and runs capacity reports when enabled. |
+| Scheduler | `php artisan schedule:work` | Synchronizes automatic program assignments and centenarian milestones daily, expires password recovery requests, and prunes operational logs. |
 
-The `database-atomic` connection keeps SMS records and queue jobs in the same PostgreSQL transaction. Use a supervised worker in production.
+The `database-atomic` connection keeps SMS records and queue jobs in the same PostgreSQL transaction. Use a supervised worker in production. An open staff payout draft can also advance recipient preparation while queue jobs are waiting.
 
 ## SMS configuration
 

@@ -132,10 +132,8 @@
                                 <td class="text-center tabular-nums">{{ $seniorCitizen->birth_date->age }}</td>
                                 <td class="whitespace-normal! wrap-anywhere">{{ $seniorCitizen->barangay->name }}</td>
                                 <td class="whitespace-normal! wrap-anywhere">
-                                    @if ($seniorCitizen->activeAssignments->count() > 1)
-                                        <span class="font-medium">Program selection required</span>
-                                    @elseif ($programName = $seniorCitizen->activeAssignments->first()?->program->name)
-                                        {{ $programName }}
+                                    @if ($seniorCitizen->activeAssignments->isNotEmpty())
+                                        {{ $seniorCitizen->activeAssignments->map(fn ($assignment) => $assignment->program->assignmentName())->sort()->implode(', ') }}
                                     @else
                                         <span class="text-[var(--muted)]">None assigned</span>
                                     @endif

@@ -4,10 +4,11 @@ namespace Tests\Feature\Payouts;
 
 use App\Models\Barangay;
 use App\Models\Beneficiary;
-use App\Models\PayoutSchedule;
+use App\Models\BenefitSchedule;
 use App\Models\Program;
 use App\Models\SeniorCitizen;
 use App\Models\User;
+use App\Services\Benefits\BenefitScheduling;
 use Database\Seeders\BenefitProgramSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -27,21 +28,24 @@ class PayoutScheduleBatchTest extends TestCase
         $rows = [];
         for ($index = 1; $index <= 402; $index++) {
             $rows[] = ['barangay_id' => $barangay->id, 'first_name' => 'Synthetic', 'last_name' => 'Record',
-                'birth_date' => '1948-01-01', 'sex' => 'FEMALE', 'address' => 'Synthetic address', 'status' => $index === 402 ? 'DECEASED' : 'VERIFIED'];
+                'birth_date' => '1948-01-01', 'sex' => 'FEMALE', 'address' => 'Synthetic address', 'status' => $index === 402 ? 'DECEASED' : 'VERIFIED',
+                'verified_at' => '2025-01-01', 'id_generated_at' => '2025-01-01', 'osca_id_number' => 'SYN-BATCH-'.$index];
         }
         SeniorCitizen::insert($rows);
         Beneficiary::insert(SeniorCitizen::pluck('id')->map(fn ($id) => ['program_id' => $program->id, 'senior_citizen_id' => $id, 'enrolled_on' => '2026-01-01', 'status' => 'ACTIVE'])->all());
         DB::connection()->enableQueryLog();
 
-        $response = $this->post(route('payout-schedules.store'), ['program_id' => $program->id, 'reference_number' => 'SYN-BATCH', 'scheduled_on' => '2026-12-10', 'amount' => '500']);
+        config(['queue.default' => 'sync']);
+        app(BenefitScheduling::class)->create($program, ['period_key' => '2026-H2', 'eligibility_on' => '2026-11-20',
+            'scheduled_at' => '2026-12-10 08:00:00', 'amount' => '500', 'location' => 'Synthetic venue', 'barangay_ids' => [$barangay->id]]);
 
         $queries = DB::connection()->getQueryLog();
         DB::connection()->disableQueryLog();
-        $writes = array_filter($queries, fn ($query) => str_starts_with(strtolower($query['query']), 'insert into "payouts"'));
-        $this->assertLessThanOrEqual(3, count($writes));
-        $response->assertRedirect(route('payout-schedules.show', PayoutSchedule::sole()));
-        $this->assertDatabaseCount('payouts', 401);
-        $this->assertSame(401, DB::table('payouts')->where('status', 'PENDING')->where('amount', '500.00')->whereNotNull('created_at')->count());
-        $this->assertDatabaseHas('audit_logs', ['action' => 'payout.schedule_created']);
+        $writes = array_filter($queries, fn ($query) => str_starts_with(strtolower($query['query']), 'insert into "benefit_entitlements"'));
+        $this->assertLessThanOrEqual(5, count($writes));
+        $this->assertSame(401, BenefitSchedule::sole()->entitlements()->where('status', 'PENDING')->where('amount', '500.00')->count());
+        $this->assertDatabaseEmpty('benefit_schedule_recipients');
+        $this->assertDatabaseEmpty('payouts');
+        $this->assertDatabaseHas('audit_logs', ['action' => 'benefit.schedule_created']);
     }
 }

@@ -57,16 +57,16 @@
                     ['Dashboard', 'dashboard', 'layout-dashboard', 'dashboard'],
                     ['Senior Masterlist', 'senior-citizens.index', 'contact-round', 'senior-citizens.*'],
                     ['Registrations', 'registrations.index', 'clipboard-pen-line', 'registrations.*'],
-                    ['Payouts', 'payouts.index', 'banknote', 'payouts.*'],
+                    ['Payouts', 'payout-schedules.index', 'banknote', 'payout-schedules.*'],
                     ['Messaging', 'sms.blasts.create', 'messages-square', 'sms.*'],
                     ['Reports', 'reports.index', 'chart-no-axes-combined', 'reports.*'],
-                    ['Benefits Workspace', 'benefits.workspace', 'hand-heart', 'benefits.*'],
+                    ['Benefit Programs', 'benefits.workspace', 'hand-heart', 'benefits.*'],
                 ] as [$label, $route, $icon, $pattern])
                     @php($isActive = in_array($route, ['senior-citizens.index', 'registrations.index'])
                         ? (request()->routeIs('senior-citizens.*', 'senior-id.*', 'registrations.*') && ($route === 'registrations.index') === ($recordsSection === 'registrations'))
                         : (request()->routeIs($pattern) || match ($route) {
                         'senior-citizens.index' => request()->routeIs('senior-id.*'),
-                        'payouts.index' => request()->routeIs('payout-schedules.*'),
+                        'payout-schedules.index' => request()->routeIs('payouts.*'),
                         'benefits.workspace' => request()->routeIs('programs.*'),
                         default => false,
                     }))

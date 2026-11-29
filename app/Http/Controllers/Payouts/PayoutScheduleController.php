@@ -4,15 +4,11 @@ namespace App\Http\Controllers\Payouts;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Payouts\StorePayoutScheduleRequest;
-use App\Models\AuditLog;
-use App\Models\Beneficiary;
 use App\Models\BenefitSchedule;
-use App\Models\Payout;
 use App\Models\PayoutSchedule;
 use App\Models\Program;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
@@ -22,13 +18,34 @@ class PayoutScheduleController extends Controller
     public function index(): View
     {
         Gate::authorize('viewAny', PayoutSchedule::class);
+        $tab = match (true) {
+            request()->routeIs('payout-schedules.history') => 'history',
+            request()->routeIs('payout-schedules.processing') => 'processing',
+            default => 'schedules',
+        };
+        $schedules = BenefitSchedule::query()->select(['id', 'program_id', 'reference_number', 'batch_name', 'scheduled_at', 'ends_at', 'location', 'status', 'published_at', 'started_at'])->with('program:id,name');
+        match ($tab) {
+            'history' => $schedules->whereIn('status', ['CLOSED', 'CANCELLED']),
+            'processing' => $schedules->where('status', 'APPROVED'),
+            default => $schedules->where(fn ($query) => $query->where('status', 'DRAFT')->orWhere(fn ($query) => $query->where('status', 'APPROVED')->whereNull('started_at')
+                ->where(fn ($query) => $query->whereNotNull('published_at')->orWhere('scheduled_at', '>', now())))),
+        };
 
         return view('payouts.schedules.index', [
-            'schedules' => PayoutSchedule::query()->select(['id', 'program_id', 'reference_number', 'scheduled_on', 'amount', 'status'])
-                ->with('program:id,name')->latest('scheduled_on')->paginate(15)->withQueryString(),
-            'benefitSchedules' => BenefitSchedule::query()->select(['id', 'program_id', 'reference_number', 'scheduled_at', 'ends_at', 'location', 'status'])
-                ->with('program:id,name')->latest('id')->paginate(15, pageName: 'benefitSchedulesPage')->withQueryString(),
+            'tab' => $tab,
+            'schedules' => $schedules->latest('scheduled_at')->latest('id')->paginate(15),
+            'legacySchedules' => $tab === 'schedules' ? null : PayoutSchedule::query()->with('program:id,name')
+                ->when($tab === 'processing', fn ($query) => $query->whereNotIn('status', ['CLOSED', 'COMPLETED', 'CANCELLED'])
+                    ->whereHas('payouts', fn ($query) => $query->where('status', 'PENDING')))
+                ->latest('scheduled_on')->latest('id')->paginate(15, pageName: 'legacyPage'),
         ]);
+    }
+
+    public function manage(BenefitSchedule $benefitSchedule): View
+    {
+        Gate::authorize('viewAny', BenefitSchedule::class);
+
+        return view('payouts.schedules.batch', ['schedule' => $benefitSchedule]);
     }
 
     public function create(Request $request): View
@@ -44,50 +61,30 @@ class PayoutScheduleController extends Controller
         ]);
         $selected = $selection['program_id'] ?? null;
         $program = filled($selected) && $selected !== 'other' ? Program::findOrFail($selected) : null;
-        $useBenefitForm = $selected === 'other' || $program?->benefit_code !== null;
         $scheduleId = $selection['schedule_id'] ?? null;
         if ($scheduleId !== null) {
-            abort_unless($useBenefitForm && $program && BenefitSchedule::query()->where('program_id', $program->id)->whereKey($scheduleId)->exists(), 404);
+            abort_unless($program && BenefitSchedule::query()->where('program_id', $program->id)->whereKey($scheduleId)->exists(), 404);
         } elseif ($program) {
             abort_unless(in_array($program->status, ['ACTIVE', 'UPCOMING'], true), 422, 'Select an active or upcoming program.');
         }
-        if ($useBenefitForm && $scheduleId === null) {
+        if ($selected !== null && $scheduleId === null) {
             Gate::authorize('manage', BenefitSchedule::class);
         }
 
         return view('payouts.schedules.create', [
-            'programs' => Program::query()->whereIn('status', ['ACTIVE', 'UPCOMING'])
-                ->when(! $canScheduleBenefits, fn ($query) => $query->whereNull('benefit_code'))
-                ->orderBy('name')->get(['id', 'name']),
-            'selectedProgramId' => $selected, 'selectedProgram' => $program, 'useBenefitForm' => $useBenefitForm,
+            'programs' => $canScheduleBenefits ? Program::query()->whereIn('status', ['ACTIVE', 'UPCOMING'])->orderBy('name')->get(['id', 'name']) : collect(),
+            'selectedProgramId' => $selected, 'selectedProgram' => $program,
             'selectedScheduleId' => $scheduleId, 'canScheduleBenefits' => $canScheduleBenefits,
         ]);
     }
 
     public function store(StorePayoutScheduleRequest $request): RedirectResponse
     {
-        $schedule = DB::transaction(function () use ($request): PayoutSchedule {
-            $schedule = PayoutSchedule::create([
-                ...$request->validated(),
-                'status' => 'SCHEDULED',
-                'created_by' => $request->user()->id,
-            ]);
-            Beneficiary::query()->where('program_id', $schedule->program_id)->where('status', 'ACTIVE')
-                ->whereHas('seniorCitizen', fn ($query) => $query->where('status', 'VERIFIED'))
-                ->select(['id', 'senior_citizen_id'])->chunkById(200, function ($beneficiaries) use ($schedule): void {
-                    $now = now();
-                    Payout::query()->insert($beneficiaries->map(fn ($beneficiary) => [
-                        'payout_schedule_id' => $schedule->id, 'senior_citizen_id' => $beneficiary->senior_citizen_id,
-                        'amount' => $schedule->amount, 'status' => 'PENDING', 'created_at' => $now, 'updated_at' => $now,
-                    ])->all());
-                });
+        Gate::authorize('manage', BenefitSchedule::class);
 
-            AuditLog::create(['user_id' => $request->user()->id, 'action' => 'payout.schedule_created', 'auditable_type' => PayoutSchedule::class, 'auditable_id' => $schedule->id, 'ip_address' => $request->ip()]);
-
-            return $schedule;
-        });
-
-        return redirect()->route('payout-schedules.show', $schedule)->with('status', 'Payout schedule created.');
+        return redirect()->route('payout-schedules.create', ['program_id' => $request->integer('program_id')])
+            ->withInput($request->only('scheduled_on', 'amount'))
+            ->with('status', 'Review the schedule details and prepare the eligible beneficiary list.');
     }
 
     public function show(PayoutSchedule $payoutSchedule): View

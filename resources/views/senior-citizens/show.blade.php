@@ -149,25 +149,7 @@
         </section>
 
         <div id="milestones" role="tabpanel" aria-labelledby="tab-milestones" tabindex="0" x-show="tab === 'milestones'" x-cloak class="space-y-4">
-            <livewire:benefits.senior-record :senior-id="$seniorCitizen->id">
-                <livewire:slot name="milestones">
-                    <x-benefit-panel class="p-4!">
-                        <h3 class="text-lg font-semibold text-(--navy) dark:text-slate-100">Age Milestones</h3>
-
-                        <ul class="mt-3 flex flex-col gap-2">
-                            @forelse ($milestoneAges as $age)
-                                @php($achieved = $seniorCitizen->birth_date->age >= $age)
-                                <li class="flex flex-col gap-1 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800">
-                                    <div class="flex items-start justify-between gap-3"><span class="text-2xl font-semibold text-osca-primary dark:text-blue-300">{{ $age }}+</span><span class="ui-label shrink-0">{{ $achieved ? 'Achieved' : 'Upcoming' }}</span></div>
-                                    <p class="text-sm text-slate-500 dark:text-slate-400">{{ $seniorCitizen->birth_date->copy()->addYears($age)->format('M j, Y') }}</p>
-                                </li>
-                            @empty
-                                <li class="text-sm text-slate-500">No age milestones configured.</li>
-                            @endforelse
-                        </ul>
-                    </x-benefit-panel>
-                </livewire:slot>
-            </livewire:benefits.senior-record>
+            <livewire:benefits.senior-record :senior-id="$seniorCitizen->id" />
         </div>
         <section id="transfers" role="tabpanel" aria-labelledby="tab-transfers" tabindex="0" x-show="tab === 'transfers'" x-cloak class="space-y-4">
             @include('senior-citizens.transfers.panel')

@@ -133,7 +133,7 @@
     ],
     "programs": [
         {
-            "name": "Annual December Senior Assistance",
+            "name": "December Assistance Program (60–89)",
             "agency": "OSCA Sta. Maria",
             "budget": "0.00",
             "starts_on": null,
@@ -142,35 +142,35 @@
             "description": null,
             "benefit_code": "december-assistance",
             "government_level": "LGU",
-            "benefit_rules": "{\"cadence\":\"ANNUAL\",\"cutoff\":\"06-30\",\"payout_month\":12}",
+            "benefit_rules": "{\"cadence\":\"ANNUAL\",\"payout_month\":12,\"age_min\":60,\"age_max\":89}",
             "default_amount": "500.00",
             "provisional": true
         },
         {
-            "name": "LGU Age 90 Cash Gift",
+            "name": "December Assistance Program (90)",
             "agency": "OSCA Sta. Maria",
             "budget": "0.00",
             "starts_on": null,
             "ends_on": null,
             "status": "UPCOMING",
             "description": null,
-            "benefit_code": "lgu-age-90",
+            "benefit_code": "december-assistance-90",
             "government_level": "LGU",
-            "benefit_rules": "{\"cadence\":\"MILESTONE\",\"milestones\":{\"90\":5000}}",
+            "benefit_rules": "{\"cadence\":\"ANNUAL\",\"payout_month\":12,\"age_min\":90,\"age_max\":90}",
             "default_amount": "5000.00",
             "provisional": false
         },
         {
-            "name": "LGU Age 100 Cash Gift",
+            "name": "December Assistance Program (100)",
             "agency": "OSCA Sta. Maria",
             "budget": "0.00",
             "starts_on": null,
             "ends_on": null,
             "status": "UPCOMING",
             "description": null,
-            "benefit_code": "lgu-age-100",
+            "benefit_code": "december-assistance-100",
             "government_level": "LGU",
-            "benefit_rules": "{\"cadence\":\"MILESTONE\",\"milestones\":{\"100\":10000}}",
+            "benefit_rules": "{\"cadence\":\"ANNUAL\",\"payout_month\":12,\"age_min\":100,\"age_max\":100}",
             "default_amount": "10000.00",
             "provisional": false
         },
@@ -261,18 +261,18 @@
     ],
     "sms_templates": [
         {
-            "name": "Annual December Senior Assistance",
-            "body": "OSCA | Annual December Senior Assistance\nPamamahagi ng taunang tulong pinansyal sa mga nakumpirmang benepisyaryo ngayong Disyembre.\nPetsa: [Petsa]\nOras: [Oras]\nLugar: [Lugar\/Venue]\nDalhin: OSCA ID o valid ID. Kung pinapayagan ang kinatawan, kailangan ang authorization letter at valid ID ng kinatawan.\nDumating sa oras. Walang bayad; huwag magbigay ng pera o personal na impormasyon sa hindi awtorisadong tao.",
+            "name": "December Assistance Program (60–89)",
+            "body": "OSCA | December Assistance Program (60–89)\nPamamahagi ng taunang tulong pinansyal sa mga nakumpirmang benepisyaryo ngayong Disyembre.\nPetsa: [Petsa]\nOras: [Oras]\nLugar: [Lugar\/Venue]\nDalhin: OSCA ID o valid ID. Kung pinapayagan ang kinatawan, kailangan ang authorization letter at valid ID ng kinatawan.\nDumating sa oras. Walang bayad; huwag magbigay ng pera o personal na impormasyon sa hindi awtorisadong tao.",
             "is_active": true
         },
         {
-            "name": "LGU Age 90 Cash Gift",
-            "body": "OSCA | LGU Age 90 Cash Gift\nPagpapatunay ng edad at pagproseso ng cash gift para sa mga kwalipikadong 90 taong gulang.\nPetsa: [Petsa]\nOras: [Oras]\nLugar: [Lugar\/Venue]\nDalhin: OSCA ID o valid ID at patunay ng kapanganakan. Kung pinapayagan ang kinatawan, kailangan ang authorization letter at valid ID ng kinatawan.\nDumating sa oras. Walang bayad; huwag magbigay ng pera o personal na impormasyon sa hindi awtorisadong tao.",
+            "name": "December Assistance Program (90)",
+            "body": "OSCA | December Assistance Program (90)\nPamamahagi ng tulong pinansyal ngayong Disyembre sa mga kwalipikadong 90 taong gulang.\nPetsa: [Petsa]\nOras: [Oras]\nLugar: [Lugar\/Venue]\nDalhin: OSCA ID o valid ID at patunay ng kapanganakan. Kung pinapayagan ang kinatawan, kailangan ang authorization letter at valid ID ng kinatawan.\nDumating sa oras. Walang bayad; huwag magbigay ng pera o personal na impormasyon sa hindi awtorisadong tao.",
             "is_active": true
         },
         {
-            "name": "LGU Age 100 Cash Gift",
-            "body": "OSCA | LGU Age 100 Cash Gift\nPagpapatunay ng edad at pagproseso ng cash gift para sa mga kwalipikadong 100 taong gulang.\nPetsa: [Petsa]\nOras: [Oras]\nLugar: [Lugar\/Venue]\nDalhin: OSCA ID o valid ID at patunay ng kapanganakan. Kung pinapayagan ang kinatawan, kailangan ang authorization letter at valid ID ng kinatawan.\nDumating sa oras. Walang bayad; huwag magbigay ng pera o personal na impormasyon sa hindi awtorisadong tao.",
+            "name": "December Assistance Program (100)",
+            "body": "OSCA | December Assistance Program (100)\nPamamahagi ng tulong pinansyal ngayong Disyembre sa mga kwalipikadong 100 taong gulang.\nPetsa: [Petsa]\nOras: [Oras]\nLugar: [Lugar\/Venue]\nDalhin: OSCA ID o valid ID at patunay ng kapanganakan. Kung pinapayagan ang kinatawan, kailangan ang authorization letter at valid ID ng kinatawan.\nDumating sa oras. Walang bayad; huwag magbigay ng pera o personal na impormasyon sa hindi awtorisadong tao.",
             "is_active": true
         },
         {

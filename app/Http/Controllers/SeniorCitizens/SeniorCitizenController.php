@@ -8,8 +8,8 @@ use App\Http\Requests\SeniorCitizens\StoreSeniorCitizenRequest;
 use App\Http\Requests\SeniorCitizens\UpdateSeniorCitizenRequest;
 use App\Models\AuditLog;
 use App\Models\Barangay;
-use App\Models\Program;
 use App\Models\SeniorCitizen;
+use App\Services\Benefits\AutomaticProgramAssignments;
 use App\Services\SeniorCitizens\IdCardLayout;
 use App\Services\SeniorCitizens\IdentityDocuments;
 use App\Services\SeniorCitizens\RegistrySearch;
@@ -66,7 +66,6 @@ class SeniorCitizenController extends Controller
             'registrationApplicant' => $seniorCitizen->registrationApplicantDetails(),
             'photo' => $seniorCitizen->documents()->where('document_type', 'PHOTO')->latest('id')->first(),
             'documents' => $seniorCitizen->documents()->where('document_type', '!=', 'PHOTO')->with('idType:id,name')->latest('id')->get(['id', 'document_type', 'id_type_id', 'created_at']),
-            'milestoneAges' => Program::query()->whereNotNull('benefit_code')->get(['benefit_rules'])->flatMap(fn ($program) => array_keys($program->benefit_rules['milestones'] ?? []))->unique()->sort()->values(),
             'barangays' => Barangay::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']),
         ]);
     }
@@ -120,11 +119,11 @@ class SeniorCitizenController extends Controller
         return $response;
     }
 
-    public function update(UpdateSeniorCitizenRequest $request, SeniorCitizen $seniorCitizen): RedirectResponse
+    public function update(UpdateSeniorCitizenRequest $request, SeniorCitizen $seniorCitizen, AutomaticProgramAssignments $assignments): RedirectResponse
     {
         $authorizationPath = null;
         try {
-            DB::transaction(function () use ($request, $seniorCitizen, &$authorizationPath) {
+            DB::transaction(function () use ($request, $seniorCitizen, $assignments, &$authorizationPath) {
                 SeniorRegistration::lockIdentityChanges();
                 $seniorCitizen = SeniorCitizen::query()->lockForUpdate()->findOrFail($seniorCitizen->id);
                 abort_if(in_array($seniorCitizen->status, [SeniorCitizenStatus::Deceased, SeniorCitizenStatus::Transferred], true), 409, 'A deceased or transferred record cannot be edited.');
@@ -154,6 +153,9 @@ class SeniorCitizenController extends Controller
                     'changes' => ['from' => $oldValues, 'to' => $newValues],
                 ]);
                 $this->recordAudit($request, 'senior_citizen.updated', $seniorCitizen, $oldValues, $newValues);
+                if (array_intersect($changedFields, ['birth_date', 'barangay_id'])) {
+                    $assignments->sync($seniorCitizen->id);
+                }
             });
         } catch (Throwable $exception) {
             if ($authorizationPath) {

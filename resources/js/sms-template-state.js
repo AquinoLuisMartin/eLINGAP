@@ -8,7 +8,14 @@ export function validTemplate(template) {
 export function readTemplates(key) {
     try {
         const saved = JSON.parse(window.localStorage.getItem(key) || '{}');
-        return Object.fromEntries(Object.entries(saved).filter(([id, template]) => validTemplate(template) && id === template.id));
+        return Object.fromEntries(Object.entries(saved).filter(([id, template]) => validTemplate(template) && id === template.id)
+            .map(([id, template]) => {
+                const retiredTitle = /^LGU Age (90|100) Cash Gift$/i.exec(template.title.trim());
+                if (!retiredTitle) return [id, template];
+
+                const title = `December Assistance Program (${retiredTitle[1]})`;
+                return [id, { ...template, title, body: template.body.replaceAll(retiredTitle[0], title) }];
+            }));
     } catch {
         return {};
     }

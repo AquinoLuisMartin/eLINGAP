@@ -14,6 +14,17 @@ test('retired template overrides cannot reappear beside unified program template
     assert.deepEqual(state.availableTemplates().map(template => template.id), ['1', 'local-3']);
 });
 
+test('cached cash gift templates display the consolidated December program name', t => {
+    const { values } = browser(t);
+    values.set('user-1', JSON.stringify({
+        1: { ...sample, title: 'LGU Age 90 Cash Gift', body: 'LGU Age 90 Cash Gift\nSaved reminder' },
+    }));
+
+    const [template] = initialize(templateState('user-1')).availableTemplates();
+    assert.equal(template.title, 'December Assistance Program (90)');
+    assert.equal(template.body, 'December Assistance Program (90)\nSaved reminder');
+});
+
 function browser(t) {
     const previous = globalThis.window;
     const values = new Map();

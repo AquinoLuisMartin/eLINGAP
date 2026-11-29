@@ -216,7 +216,7 @@ class PayoutDetailsTest extends TestCase
             ->assertSet('payoutId', null)->assertDontSeeHtml('wire:submit="reviewClaim"')->assertDontSeeHtml('wire:click="startClaim"');
         $this->assertSame('CLAIMED', $entry->fresh()->status->value);
         $this->assertDatabaseHas('benefit_payments', ['benefit_entitlement_id' => $entry->id, 'claimant_type' => $method, 'recorded_by' => auth()->id(), 'external_reference' => null]);
-        $modal->call('startClaim')->assertSee('not approved and funded for release');
+        $modal->call('startClaim')->assertSee('Start the funded payout before recording a claim.');
         $this->assertDatabaseCount('benefit_payments', 1);
     }
 

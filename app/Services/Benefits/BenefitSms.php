@@ -2,7 +2,6 @@
 
 namespace App\Services\Benefits;
 
-use App\Enums\BenefitStatus;
 use App\Models\BenefitEntitlement;
 use App\Models\BenefitSchedule;
 use App\Models\SmsBlast;
@@ -38,17 +37,21 @@ class BenefitSms
         if ($scheduleId !== null && $entry->benefit_schedule_id !== $scheduleId) {
             return false;
         }
-        if ($entry->status !== BenefitStatus::Unpaid || $entry->schedule?->status !== 'APPROVED' || $entry->schedule->program->status !== 'ACTIVE') {
+        if (! $entry->schedule?->isPublished() || $entry->schedule->pendingClaimStatus() !== $entry->status || $entry->schedule->program->status !== 'ACTIVE') {
             return false;
         }
         $on = isset($entry->rule_snapshot['claim_window_months']) ? now()->startOfDay() : $entry->eligibility_on;
 
-        return app(BenefitEligibility::class)->reason($entry->seniorCitizen, $entry->rule_snapshot, $on, $entry->milestone_age) === null;
+        $eligibility = app(BenefitEligibility::class);
+
+        return $eligibility->barangayIsIncluded($entry->seniorCitizen, $entry->schedule)
+            && $eligibility->mergedDecemberReason($entry->schedule, $entry->seniorCitizen, $entry) === null
+            && $eligibility->reason($entry->seniorCitizen, $entry->rule_snapshot, $on, $entry->milestone_age) === null;
     }
 
     private function entries(BenefitSchedule $schedule, ?int $barangay): HasMany
     {
-        return $schedule->entitlements()->where('status', BenefitStatus::Unpaid)->with(['seniorCitizen', 'schedule.program'])
+        return $schedule->entitlements()->where('status', $schedule->pendingClaimStatus())->with(['seniorCitizen', 'schedule.program'])
             ->when($barangay, fn ($query) => $query->whereHas('seniorCitizen', fn ($query) => $query->where('barangay_id', $barangay)));
     }
 
@@ -61,7 +64,7 @@ class BenefitSms
 
     private function reviewAudience(BenefitSchedule $schedule, string $message, ?int $barangay, bool $prepareMessages = false): array
     {
-        abort_unless($schedule->status === 'APPROVED', 422, 'Approve the recipient list before previewing payout SMS.');
+        abort_unless($schedule->isPublished(), 422, 'Publish the payout before previewing its SMS.');
         $context = hash_init('sha256');
         hash_update($context, json_encode([$schedule->id, $schedule->updated_at, $message, $barangay]));
         $eligible = 0;

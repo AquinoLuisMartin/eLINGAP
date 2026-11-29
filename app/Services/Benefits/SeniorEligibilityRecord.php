@@ -55,6 +55,7 @@ class SeniorEligibilityRecord
             $this->credentials->ensure($senior);
             $senior->histories()->create(['changed_by' => auth()->id(), 'action' => 'id_generated', 'changes' => ['issued_at' => now()->toIso8601String()]]);
             BenefitAudit::record('senior_citizen.id_generated', $senior);
+            app(AutomaticProgramAssignments::class)->sync($senior->id);
         });
     }
 
@@ -63,16 +64,18 @@ class SeniorEligibilityRecord
         Gate::authorize('manage', BenefitSchedule::class);
         $data = validator($data, [
             'is_bedridden' => ['required', 'boolean'], 'is_indigent' => ['required', 'boolean'],
-            'has_national_pension' => ['required', 'boolean'], 'has_local_pension' => ['required', 'boolean'],
+            'has_national_pension' => ['sometimes', 'required', 'boolean'], 'has_local_pension' => ['sometimes', 'required', 'boolean'],
             'tss_request' => ['nullable', 'string', 'min:5', 'max:500'],
         ])->validate();
         DB::transaction(function () use ($senior, $data): void {
             $senior = SeniorCitizen::query()->lockForUpdate()->findOrFail($senior->id);
             abort_unless($senior->status->value === 'VERIFIED', 422, 'Only verified records may be classified.');
             abort_unless($senior->verified_at && $senior->id_generated_at && $senior->osca_id_number, 422, 'Generate the OSCA ID before assigning benefits or classifications.');
-            $this->validatePensionClassifications($senior, $data);
             $fields = ['is_bedridden', 'is_indigent', 'has_national_pension', 'has_local_pension'];
             $before = $senior->only($fields);
+            if (array_key_exists('has_national_pension', $data) || array_key_exists('has_local_pension', $data)) {
+                $this->validatePensionClassifications($senior, array_replace($before, $data));
+            }
             $senior->forceFill($data);
             if (! $senior->isDirty(array_keys($data)) && $senior->classification_verified_at && (empty($data['tss_request']) || $senior->tss_verified_at)) {
                 return;

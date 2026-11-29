@@ -8,8 +8,8 @@ DECLARE
     codes text[] := ARRAY['BAG','BAL','BUE','BUL','CAM','CAT','CAY','CYS','GUY','LAL','MAS','MHP','MAN','PAR','POB','PBU','SGA','SJP','SVI','SCL','SCR','SIL','TBA','TUM'];
     program_codes text[] := ARRAY[
         'december-assistance',
-        'lgu-age-90',
-        'lgu-age-100',
+        'december-assistance-90',
+        'december-assistance-100',
         'national-social-pension',
         'local-social-pension',
         'october-assistance',
@@ -73,10 +73,10 @@ BEGIN
     )
     SELECT dated.*,
         CASE
-            WHEN age_on_payout >= 100 AND n % 3 = 0 THEN 'lgu-age-100'
+            WHEN age_on_payout = 100 AND n % 3 = 0 THEN 'december-assistance-100'
             WHEN age_on_payout >= 100 AND n % 3 = 1 THEN 'provincial-centenarian'
             WHEN age_on_payout IN (80, 85, 90, 95, 100) AND n % 2 = 0 THEN 'national-milestones'
-            WHEN age_on_payout >= 90 AND n % 3 = 0 THEN 'lgu-age-90'
+            WHEN age_on_payout = 90 AND n % 3 = 0 THEN 'december-assistance-90'
             WHEN registered_on <= DATE '2026-06-30' AND n % 5 = 0 THEN 'december-assistance'
             WHEN n % 5 = 1 THEN 'national-social-pension'
             WHEN n % 5 = 2 THEN 'local-social-pension'
@@ -98,8 +98,8 @@ BEGIN
         program_id = pr.id,
         period_key = CASE sp.benefit_code
             WHEN 'december-assistance' THEN '2026'
-            WHEN 'lgu-age-90' THEN 'AGE-90'
-            WHEN 'lgu-age-100' THEN 'AGE-100'
+            WHEN 'december-assistance-90' THEN '2026'
+            WHEN 'december-assistance-100' THEN '2026'
             WHEN 'national-social-pension' THEN '2026-Q4'
             WHEN 'local-social-pension' THEN '2026-H2'
             WHEN 'october-assistance' THEN '2026'
@@ -108,14 +108,13 @@ BEGIN
             ELSE '2026-SAMPLE'
         END,
         milestone_age = CASE
-            WHEN sp.benefit_code IN ('lgu-age-90') THEN 90
-            WHEN sp.benefit_code IN ('lgu-age-100', 'provincial-centenarian') THEN 100
+            WHEN sp.benefit_code = 'provincial-centenarian' THEN 100
             WHEN sp.benefit_code = 'national-milestones' THEN sp.age_on_payout::smallint
             ELSE NULL
         END,
         amount = CASE
-            WHEN sp.benefit_code = 'lgu-age-90' THEN 5000
-            WHEN sp.benefit_code IN ('lgu-age-100', 'provincial-centenarian') THEN 10000
+            WHEN sp.benefit_code = 'december-assistance-90' THEN 5000
+            WHEN sp.benefit_code IN ('december-assistance-100', 'provincial-centenarian') THEN 10000
             WHEN sp.benefit_code = 'national-milestones' AND sp.age_on_payout = 100 THEN 100000
             WHEN sp.benefit_code = 'national-milestones' THEN 10000
             ELSE coalesce(pr.default_amount, 500)

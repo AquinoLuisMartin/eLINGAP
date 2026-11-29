@@ -35,7 +35,7 @@ class PayoutScheduleTest extends TestCase
         $this->assertDatabaseCount('benefit_schedules', 0);
     }
 
-    public function test_payout_schedule_saves_cash_aid_and_leaves_available_funds_for_review(): void
+    public function test_december_schedule_keeps_the_fixed_amount_and_leaves_available_funds_for_review(): void
     {
         $this->travelTo(now()->setDate(2026, 11, 11)->setTime(12, 0));
         $this->actingAs(User::factory()->create());
@@ -52,8 +52,8 @@ class PayoutScheduleTest extends TestCase
                 $editableFields[] = $input->getAttribute('wire:model');
             }
         }
-        $this->assertSame(['form.amount'], $editableFields);
-        $component->assertDontSee('Funds available for this schedule (PHP)');
+        $this->assertSame([], $editableFields);
+        $component->assertSee('Fixed program amount.')->assertDontSee('Funds available for this schedule (PHP)');
 
         $component->set('form.amount', '600')
             ->set('form.location', 'Synthetic venue')->set('form.scheduled_at', '2026-12-10T12:00')
@@ -61,7 +61,7 @@ class PayoutScheduleTest extends TestCase
             ->assertSeeLivewire(SchedulePanel::class);
 
         $this->assertDatabaseHas('benefit_schedules', [
-            'program_id' => $program->id, 'amount' => '600.00', 'available_funds' => '0.00', 'status' => 'DRAFT',
+            'program_id' => $program->id, 'amount' => '500.00', 'available_funds' => '0.00', 'status' => 'DRAFT',
         ]);
         $this->assertDatabaseCount('benefit_payments', 0);
     }
@@ -74,7 +74,7 @@ class PayoutScheduleTest extends TestCase
         Program::where('benefit_code', 'october-assistance')->update(['status' => 'INACTIVE']);
 
         $this->get(route('payout-schedules.create'))
-            ->assertSee('Annual December Senior Assistance')
+            ->assertSee('December Assistance Program (60–89)')
             ->assertSee('National Social Pension')
             ->assertSee('T.S.S. - Tulong sa Senior')
             ->assertSee('Other - enter a new program')
@@ -90,7 +90,7 @@ class PayoutScheduleTest extends TestCase
         $this->get(route('payout-schedules.create', ['program_id' => $program->id]))
             ->assertSeeLivewire(Workspace::class)
             ->assertSee('Prepare eligible recipient list')
-            ->assertSee('Activate this program when the schedule is created.')
+            ->assertSee('Activate this program for payout scheduling.')
             ->assertDontSee('Benefits Workspace</h2>', false);
 
         Livewire::test(Workspace::class, ['initialProgramId' => (string) $program->id, 'payoutMode' => true])
@@ -159,7 +159,7 @@ class PayoutScheduleTest extends TestCase
 
         $schedule = BenefitSchedule::sole();
         $this->assertSame('2026', $schedule->period_key);
-        $this->assertSame('2026-10-29', $schedule->eligibility_on->toDateString());
+        $this->assertSame('2026-12-10', $schedule->eligibility_on->toDateString());
     }
 
     public function test_other_can_create_a_new_program_and_schedule_from_the_payout_page(): void
@@ -193,7 +193,7 @@ class PayoutScheduleTest extends TestCase
             ->assertSee('Review payout schedule')->assertSee($schedule->reference_number)->assertSeeLivewire(SchedulePanel::class);
     }
 
-    public function test_enrolled_program_retains_the_existing_payout_form(): void
+    public function test_enrolled_programs_use_the_unified_schedule_form(): void
     {
         $this->actingAs(User::factory()->create());
         $this->seed(BenefitProgramSeeder::class);
@@ -201,10 +201,9 @@ class PayoutScheduleTest extends TestCase
         $program->update(['benefit_code' => null, 'status' => 'ACTIVE']);
 
         $this->get(route('payout-schedules.create', ['program_id' => $program->id]))
-            ->assertSee('Reference number')
-            ->assertSee('Scheduled date')
-            ->assertSee('Create schedule')
-            ->assertDontSee('Prepare eligible recipient list');
+            ->assertSeeLivewire(Workspace::class)
+            ->assertSee('Payout date')
+            ->assertSee('Prepare eligible recipient list');
     }
 
     public function test_payout_selection_rejects_inactive_programs_and_mismatched_schedules(): void
@@ -214,7 +213,7 @@ class PayoutScheduleTest extends TestCase
         $inactive = Program::where('benefit_code', 'october-assistance')->sole();
         $inactive->update(['status' => 'INACTIVE']);
         $program = Program::where('benefit_code', 'december-assistance')->sole();
-        $other = Program::where('benefit_code', 'lgu-age-90')->sole();
+        $other = Program::where('benefit_code', 'december-assistance-90')->sole();
         $schedule = $this->schedule($program);
 
         $this->get(route('payout-schedules.create', ['program_id' => $inactive->id]))->assertUnprocessable();

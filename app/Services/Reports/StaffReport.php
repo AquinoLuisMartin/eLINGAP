@@ -7,6 +7,8 @@ use App\Models\Barangay;
 use App\Models\Beneficiary;
 use App\Models\Program;
 use App\Models\SeniorCitizen;
+use App\Services\Benefits\BenefitEligibility;
+use App\Services\Benefits\ExpandedCentenarianEligibility;
 use App\Support\PhilippineCurrency;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -15,6 +17,11 @@ use Illuminate\Support\Facades\DB;
 
 class StaffReport
 {
+    public function __construct(
+        private ExpandedCentenarianEligibility $centenarians = new ExpandedCentenarianEligibility,
+        private BenefitEligibility $eligibility = new BenefitEligibility,
+    ) {}
+
     public const TYPES = [
         'masterlist' => 'Senior citizen masterlist',
         'beneficiaries' => 'Program beneficiary masterlist',
@@ -28,8 +35,9 @@ class StaffReport
 
     public function milestoneAges(): Collection
     {
-        return Program::query()->where('status', 'ACTIVE')->get(['benefit_rules'])
-            ->flatMap(fn ($program) => array_keys($program->benefit_rules['milestones'] ?? []))
+        return Program::query()->where('status', 'ACTIVE')->get(['benefit_code', 'benefit_rules'])
+            ->map(fn (Program $program) => $this->eligibility->rulesFor($program))
+            ->where('cadence', 'MILESTONE')->flatMap(fn ($rules) => array_keys($rules['milestones'] ?? []))
             ->map(fn ($age) => (int) $age)->filter(fn ($age) => $age >= 60)->unique()->sort()->values();
     }
 
@@ -37,16 +45,7 @@ class StaffReport
     {
         return match ($type) {
             'population' => $this->populationQuery($filters)->when($filters['barangay_id'] ?? null, fn ($query, $id) => $query->whereKey($id)),
-            'beneficiaries' => Beneficiary::query()->select(['id', 'program_id', 'senior_citizen_id', 'enrolled_on', 'status'])
-                ->where('status', 'ACTIVE')
-                ->whereIn('id', Beneficiary::query()->selectRaw('min(id)')->where('status', 'ACTIVE')->groupBy('senior_citizen_id'))
-                ->selectSub(Beneficiary::query()->selectRaw('count(*)')->whereColumn('senior_citizen_id', 'beneficiaries.senior_citizen_id')->from('beneficiaries as active')->where('active.status', 'ACTIVE'), 'active_assignment_count')
-                ->with(['seniorCitizen:id,barangay_id,osca_id_number,first_name,middle_name,last_name,name_suffix,birth_date', 'seniorCitizen.barangay:id,name', 'program:id,name'])
-                ->whereHas('seniorCitizen', function ($query) use ($filters) {
-                    $query->where('status', 'VERIFIED');
-                    $this->seniorFilters($query, $filters);
-                })
-                ->when($filters['program_id'] ?? null, fn ($query, $id) => $query->where('program_id', $id)),
+            'beneficiaries' => $this->beneficiaries($filters),
             'masterlist', 'milestones', 'archived' => $this->seniors($type, $filters),
             'applications' => Application::query()->select(['id', 'senior_citizen_id', 'program_id', 'application_number', 'applied_on', 'status', 'reviewed_at', 'reviewed_by', 'remarks'])
                 ->with(['seniorCitizen:id,barangay_id,osca_id_number,first_name,middle_name,last_name,name_suffix', 'seniorCitizen.barangay:id,name', 'program:id,name', 'reviewer:id,first_name,middle_name,last_name,name_suffix', 'statusHistories' => fn ($query) => $query->where('to_status', '!=', 'PENDING')->latest('created_at')->latest('id'), 'statusHistories.changedBy:id,first_name,middle_name,last_name,name_suffix'])
@@ -58,6 +57,40 @@ class StaffReport
                 ->when($filters['to'] ?? null, fn ($query, $date) => $query->whereDate('applied_on', '<=', $date)),
             'payouts', 'proxy' => $this->payoutQuery($type, $filters),
         };
+    }
+
+    private function beneficiaries(array $filters): Builder
+    {
+        $programId = (int) ($filters['program_id'] ?? 0);
+        $program = $this->centenarians->program(includeInactive: true);
+        $otherAssignments = Beneficiary::query()->where('status', 'ACTIVE')
+            ->when($program, fn ($query) => $query->where('program_id', '!=', $program->id));
+        $assignments = (clone $otherAssignments)->select(['id', 'program_id', 'senior_citizen_id', 'enrolled_on', 'status'])
+            ->selectRaw('1 as active_assignment_count')
+            ->whereHas('seniorCitizen', function ($query) use ($filters) {
+                $query->where('status', 'VERIFIED');
+                $this->seniorFilters($query, $filters);
+            })
+            ->when($programId, fn ($query) => $query->where('program_id', $programId));
+        $records = $assignments;
+        if ($program && ($programId === 0 || $programId === $program->id)) {
+            $seniorFilters = array_diff_key($filters, ['program_id' => true]);
+            $centenarians = Beneficiary::query()->select(['id', 'program_id', 'senior_citizen_id', 'enrolled_on', 'status'])
+                ->selectRaw('1 as active_assignment_count')->where('program_id', $program->id)->where('status', 'ACTIVE')
+                ->whereHas('seniorCitizen', fn ($query) => $query->where('status', 'VERIFIED')->whereNull('died_on')
+                    ->whereNull('death_declared_at')->tap(fn ($query) => $this->seniorFilters($query, $seniorFilters)));
+            $records = $programId ? $centenarians : $assignments->unionAll($centenarians);
+            if (in_array($program->status, ['ACTIVE', 'UPCOMING'], true)) {
+                $candidates = $this->centenarians->candidates($program, today())->select('senior_citizens.id')
+                    ->selectRaw("?::bigint as program_id, senior_citizens.id as senior_citizen_id, null::date as enrolled_on, 'Eligible' as status, 1 as active_assignment_count", [$program->id])
+                    ->whereDoesntHave('activeAssignments', fn ($query) => $query->where('program_id', $program->id))
+                    ->tap(fn ($query) => $this->seniorFilters($query, $seniorFilters))->groupBy('senior_citizens.id');
+                $records->unionAll($candidates);
+            }
+            $records = Beneficiary::query()->fromSub($records, 'beneficiaries');
+        }
+
+        return $records->with(['seniorCitizen:id,barangay_id,osca_id_number,first_name,middle_name,last_name,name_suffix,birth_date', 'seniorCitizen.barangay:id,name', 'program:id,name,benefit_code']);
     }
 
     private function payoutQuery(string $type, array $filters): QueryBuilder
@@ -99,9 +132,13 @@ class StaffReport
         }
         $query = DB::query()->fromSub($this->query($type, $filters), 'matching');
         if ($type === 'beneficiaries') {
-            $totals = $query->selectRaw('count(case when active_assignment_count = 1 then 1 end) as confirmed, count(case when active_assignment_count > 1 then 1 end) as unresolved')->first();
+            $totals = $query->selectRaw("count(case when status = 'Eligible' then 1 end) as eligible, count(case when status != 'Eligible' then 1 end) as confirmed")->first();
+            $summary = ['Confirmed assignments' => (int) $totals->confirmed];
+            if ($totals->eligible) {
+                $summary['Eligible beneficiaries'] = (int) $totals->eligible;
+            }
 
-            return ['Confirmed assignments' => (int) $totals->confirmed, 'Program selection required' => (int) $totals->unresolved];
+            return $summary;
         }
         $totals = $query->selectRaw("coalesce(sum(amount), 0) as amount, coalesce(sum(case when status in ('CLAIMED', 'RELEASED') then amount else 0 end), 0) as claimed_amount, count(case when status in ('CLAIMED', 'RELEASED') then 1 end) as claimed, count(case when status in ('PENDING', 'UNPAID', 'UNCLAIMED') then 1 end) as outstanding")->first();
 
@@ -117,7 +154,7 @@ class StaffReport
             'payouts', 'proxy' => $query->orderBy('last_name')->orderBy('first_name')->orderBy('middle_name')->orderBy('source')->orderBy('id'),
             'masterlist', 'milestones', 'archived' => $query->orderBy('last_name')->orderBy('first_name')->orderBy('id'),
             'beneficiaries' => $query->orderBy(SeniorCitizen::query()->select('last_name')->whereColumn('senior_citizens.id', 'beneficiaries.senior_citizen_id'))
-                ->orderBy(SeniorCitizen::query()->select('first_name')->whereColumn('senior_citizens.id', 'beneficiaries.senior_citizen_id'))->orderBy('id'),
+                ->orderBy(SeniorCitizen::query()->select('first_name')->whereColumn('senior_citizens.id', 'beneficiaries.senior_citizen_id'))->orderBy('id')->orderBy('program_id'),
             default => $query->orderBy('id'),
         };
     }
@@ -155,7 +192,7 @@ class StaffReport
     {
         $query->when($filters['barangay_id'] ?? null, fn ($query, $id) => $query->where('barangay_id', $id))
             ->when(filled($filters['search'] ?? null), fn ($query) => $query->searchable($filters['search']))
-            ->when($filters['program_id'] ?? null, fn ($query, $id) => $query->has('activeAssignments', '=', 1)->whereHas('activeAssignments', fn ($query) => $query->where('program_id', $id)));
+            ->when($filters['program_id'] ?? null, fn ($query, $id) => $query->onProgramMasterlist((int) $id));
         $this->ageFilters($query, $filters);
     }
 
@@ -199,10 +236,9 @@ class StaffReport
         }
         $senior = $record instanceof SeniorCitizen ? $record : $record->seniorCitizen;
         $identity = [$senior->osca_id_number ?: 'Not assigned', $senior->last_name, $senior->first_name, $senior->middle_name ?? '', $senior->name_suffix ?? ''];
-        $resolved = $type !== 'beneficiaries' || (int) $record->active_assignment_count === 1;
 
         return [...$identity, ...match ($type) {
-            'beneficiaries' => [$senior->birth_date->age, $senior->barangay->name, $resolved ? $record->program->name : 'Program selection required', $resolved ? $record->enrolled_on->format('Y-m-d') : 'Not confirmed', $resolved ? $record->status : 'SELECTION REQUIRED'],
+            'beneficiaries' => [$senior->birth_date->age, $senior->barangay->name, $record->program->assignmentName(), $record->enrolled_on?->format('Y-m-d') ?? '', $record->status],
             'masterlist', 'milestones', 'archived' => [$senior->birth_date->format('Y-m-d'), $senior->birth_date->age, $senior->barangay->name, $senior->status->value],
             'applications' => [$record->application_number, $senior->barangay->name, $record->program->name, $record->applied_on->format('Y-m-d'), $record->status->value, ($record->reviewed_at ?? $record->statusHistories->first()?->created_at)?->format('M j, Y g:i A') ?? 'Not recorded', $record->reviewer?->full_name ?? $record->statusHistories->first()?->changedBy?->full_name ?? 'Not recorded', $record->remarks ?? $record->statusHistories->first()?->remarks ?? ''],
         }];

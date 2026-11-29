@@ -1,8 +1,7 @@
 @use('App\Models\Program')
-@php($opposingPensions = ['has_national_pension' => ['has_local_pension', Program::LOCAL_PENSION], 'has_local_pension' => ['has_national_pension', Program::NATIONAL_PENSION]])
 
 <div class="flex min-w-0 flex-col gap-4">
-    <div @class(['grid items-start gap-4', 'lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]' => $slots->has('milestones')])>
+    <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <x-benefit-panel class="min-w-0 p-4!">
             <h2 class="text-lg font-semibold text-(--navy) dark:text-slate-100">Senior Eligibility &amp; Benefits</h2>
             @if ($notice)
@@ -14,48 +13,76 @@
                 <div><dt class="text-xs text-slate-500 dark:text-slate-400">Date Issued</dt><dd class="mt-1 font-medium">{{ $senior->id_generated_at?->format('M j, Y') ?? 'Not recorded' }}</dd></div>
                 <div><dt class="text-xs text-slate-500 dark:text-slate-400">OSCA ID</dt><dd class="mt-1 wrap-anywhere font-medium">{{ $senior->osca_id_number ?? 'Not generated' }}</dd></div>
             </dl>
-            <h3 class="text-sm font-semibold text-(--navy) dark:text-slate-100">Assigned Program</h3>
-            <p class="mt-2 text-sm font-semibold text-(--navy) dark:text-slate-100">{{ $senior->activeAssignments->count() > 1 ? 'Program selection required' : ($senior->activeAssignments->first()?->program->name ?? 'No program assigned.') }}</p>
+            <h3 class="text-sm font-semibold text-(--navy) dark:text-slate-100">Assigned Programs</h3>
+            @if ($senior->activeAssignments->isNotEmpty())
+                <ul class="mt-2 list-disc space-y-1 ps-5 text-sm font-medium text-(--navy) dark:text-slate-100">
+                    @foreach ($senior->activeAssignments->map(fn ($assignment) => $assignment->program->assignmentName())->sort() as $name)
+                        <li>{{ $name }}</li>
+                    @endforeach
+                </ul>
+            @else
+                <p class="mt-2 text-sm text-slate-500 dark:text-slate-400">No program assigned.</p>
+            @endif
             @can('manage', \App\Models\BenefitSchedule::class)
                 @if ($senior->status->value === 'VERIFIED' && $senior->id_generated_at && $senior->osca_id_number)
-                    @if ($senior->activeAssignments->count() !== 1)
                         <form wire:submit="reviewAssignment" novalidate class="mt-4 flex flex-col gap-2">
                             <label for="benefit-assignment-program" data-select-label class="text-sm font-medium text-slate-500 dark:text-slate-400">Program or Benefit</label>
-                            <x-select id="benefit-assignment-program" label="Program or Benefit" wire:model="programId" required>
-                                <option value="">Select one program</option>
+                            <x-select id="benefit-assignment-program" label="Program or Benefit" wire:model.live="programId" required>
+                                <option value="">Select a manual program</option>
                                 @foreach ($programs as $program)
-                                    @if ($senior->activeAssignments->isEmpty() || $senior->activeAssignments->contains('program_id', $program->id))
-                                        <option wire:key="assignment-program-{{ $program->id }}" value="{{ $program->id }}" @disabled(in_array($program->benefit_code, $unavailablePensions, true))>{{ $program->name }}</option>
-                                    @endif
+                                    <option wire:key="assignment-program-{{ $program->id }}" value="{{ $program->id }}" @disabled(in_array($program->benefit_code, $unavailablePensions, true))>{{ $program->name }}</option>
                                 @endforeach
                             </x-select>
                             @error('programId')<p class="text-xs text-red-600 dark:text-red-400" role="alert">{{ $message }}</p>@enderror
-                            <div><button type="submit" class="primary-button w-full sm:w-auto" wire:loading.attr="disabled" wire:target="reviewAssignment,confirmAssignment">Save assigned program</button></div>
+                            @if ($selectedDocumentLabel)
+                                <label class="field-label">
+                                    {{ $selectedDocumentLabel }}
+                                    <input type="file" wire:model="document" accept=".pdf,.png,.jpg,.jpeg,.webp" aria-describedby="benefit-document-formats" required>
+                                </label>
+                                <p id="benefit-document-formats" class="field-helper">Supported formats: JPG, PNG, PDF, WEBP. Maximum file size: 10 MB.</p>
+                                @error('document')<p class="field-error" role="alert">{{ $message }}</p>@enderror
+                            @endif
+                            @if ($selectedProgramCode === Program::TSS)
+                                <label class="flex items-center gap-2 text-sm"><input type="checkbox" wire:model="hospitalized"> The senior is hospitalized or was previously confined.</label>
+                                @error('hospitalized')<p class="field-error" role="alert">{{ $message }}</p>@enderror
+                            @endif
+                            <div><button type="submit" class="primary-button w-full sm:w-auto" wire:loading.attr="disabled" wire:target="document,reviewAssignment,confirmAssignment">Save assigned program</button></div>
                         </form>
-                    @endif
+                    @if ($selectedProgramCode === Program::OCTOBER || $activeProgramCodes->contains(Program::OCTOBER))
                     <form wire:submit="reviewClassifications" class="mt-4 grid gap-2 border-t border-slate-200 pt-4 dark:border-slate-700">
                         <h3 class="text-base font-semibold text-(--navy) dark:text-slate-100">Senior Classifications</h3>
                         <div class="grid gap-x-4 sm:grid-cols-2">
                             @foreach ($classificationLabels as $field => $label)
                                 <label wire:key="classification-{{ $field }}" class="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
-                                    <input type="checkbox" wire:model="classifications.{{ $field }}" class="shrink-0"
-                                        @isset($opposingPensions[$field])
-                                            aria-describedby="pension-classification-help"
-                                            x-bind:disabled="!$wire.classifications[@js($field)] && ($wire.classifications[@js($opposingPensions[$field][0])] || @js($activeProgramCodes->contains($opposingPensions[$field][1])))"
-                                        @endisset>
+                                    <input type="checkbox" wire:model="classifications.{{ $field }}" class="shrink-0">
                                     {{ $label }}
                                 </label>
                             @endforeach
                         </div>
-                        <p id="pension-classification-help" class="field-helper">Choose only one social pension.</p>
                         <div><button type="submit" class="primary-button w-full sm:w-auto" wire:loading.attr="disabled">Save Classifications</button></div>
                     </form>
+                    @endif
                 @else
                     <p class="mt-4 text-sm text-slate-500">Register, verify and generate the OSCA ID before assigning benefits or classifications.</p>
                 @endif
             @endcan
         </x-benefit-panel>
-        @if ($slots->has('milestones'))<aside class="min-w-0" aria-label="Age milestones">{{ $slots['milestones'] }}</aside>@endif
+        <aside class="min-w-0" aria-labelledby="age-milestones-heading">
+            <x-benefit-panel class="p-4!">
+                <h3 id="age-milestones-heading" class="text-lg font-semibold text-(--navy) dark:text-slate-100">Age Milestones</h3>
+                <ul class="mt-3 flex flex-col gap-2">
+                    @foreach ($milestones as $milestone)
+                        <li class="flex flex-col gap-1 rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-800">
+                            <div class="flex items-start justify-between gap-3">
+                                <span class="text-2xl font-semibold text-osca-primary dark:text-blue-300">{{ $milestone['age'] }}</span>
+                                <span class="ui-label shrink-0">{{ $milestone['status'] }}</span>
+                            </div>
+                            <time class="text-sm text-slate-500 dark:text-slate-400" datetime="{{ $milestone['date']->toDateString() }}">{{ $milestone['date']->format('M j, Y') }}</time>
+                        </li>
+                    @endforeach
+                </ul>
+            </x-benefit-panel>
+        </aside>
     </div>
     <x-benefit-panel class="min-w-0 p-4!">
         <h2 class="text-lg font-semibold text-(--navy) dark:text-slate-100">Benefit and Payment History</h2>
@@ -75,7 +102,10 @@
         <div wire:key="program-assignment-confirmation" class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-3 sm:p-6" role="dialog" aria-modal="true" aria-labelledby="confirm-assignment-title" aria-describedby="confirm-assignment-message" x-data="{}" x-trap.inert.noscroll="true" @keydown.escape.window="$wire.cancelAssignmentReview()">
             <section class="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-lg sm:p-5 dark:border-slate-700 dark:bg-slate-900">
                 <h2 id="confirm-assignment-title" class="text-lg font-semibold text-(--navy) dark:text-slate-100">Confirm Program Assignment</h2>
-                <p id="confirm-assignment-message" class="mt-3 text-sm text-slate-500 dark:text-slate-400">Set <strong class="font-semibold text-(--navy) dark:text-slate-100">{{ $assignmentReview['program_name'] }}</strong> as this senior citizen's single active program? Any previous assignments will become inactive. Payout and claim history will be retained.</p>
+                <p id="confirm-assignment-message" class="mt-3 text-sm text-slate-500 dark:text-slate-400">Assign <strong class="font-semibold text-(--navy) dark:text-slate-100">{{ $assignmentReview['program_name'] }}</strong> to this senior citizen?</p>
+                @if ($assignmentReview['replaces_local_pension'])
+                    <p class="mt-2 text-sm text-slate-500 dark:text-slate-400">The Localized Social Pension assignment will become inactive. Its payment history will remain available.</p>
+                @endif
                 <x-benefit-errors />
                 <div class="mt-5 flex flex-wrap justify-end gap-3 border-t border-slate-200 pt-4 dark:border-slate-700">
                     <button type="button" class="secondary-button" wire:click="cancelAssignmentReview" wire:loading.attr="disabled" autofocus>Cancel</button>

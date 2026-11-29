@@ -87,7 +87,7 @@
                                 </div>
                             </td>
                             <td class="tabular-nums">{{ $payout->amount !== null ? \App\Support\PhilippineCurrency::format($payout->amount) : 'Not yet assigned' }}</td>
-                            <td><x-badge :status="in_array($payout->status->value, ['RELEASED', 'CLAIMED']) ? 'CLAIMED' : $payout->status" /></td>
+                            <td><x-badge :status="match ($payout->status->value) { 'RELEASED' => 'CLAIMED', 'UNPAID' => 'PENDING', default => $payout->status }" /></td>
                             <td>
                                 <button type="button" class="text-button" wire:click="$dispatch('view-payout', { source: '{{ $payout->source }}', payoutId: {{ $payout->id }} })" aria-label="View Details for {{ $payout->seniorCitizen->surname_first_name }}">View Details</button>
                             </td>

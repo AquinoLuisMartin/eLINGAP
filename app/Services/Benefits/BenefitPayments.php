@@ -6,6 +6,7 @@ use App\Enums\BenefitStatus;
 use App\Models\BenefitEntitlement;
 use App\Models\BenefitPayment;
 use App\Models\BenefitSchedule;
+use App\Models\Program;
 use App\Models\SeniorCitizen;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
@@ -14,7 +15,7 @@ use Illuminate\Validation\ValidationException;
 
 class BenefitPayments
 {
-    public function __construct(private BenefitEligibility $eligibility) {}
+    public function __construct(private BenefitEligibility $eligibility, private ExpandedCentenarianEligibility $centenarians) {}
 
     public function claim(BenefitEntitlement $entitlement, array $data): BenefitPayment
     {
@@ -35,16 +36,39 @@ class BenefitPayments
             }
             $entitlement = BenefitEntitlement::query()->lockForUpdate()->findOrFail($entitlement->id);
             $senior = SeniorCitizen::query()->lockForUpdate()->findOrFail($entitlement->senior_citizen_id);
-            abort_unless(in_array($entitlement->status, [BenefitStatus::Unpaid, BenefitStatus::Unclaimed], true) && $entitlement->benefit_schedule_id === $schedule->id, 409, 'This entitlement is not awaiting payment.');
-            abort_unless($schedule->status === 'APPROVED' && $entitlement->reviewed_at && $schedule->scheduled_at->lte(now()), 422, 'Staff approval and the scheduled payout date are required.');
+            abort_unless($schedule->claimIsPending($entitlement->status) && $entitlement->benefit_schedule_id === $schedule->id, 409, 'This entitlement is not awaiting payment.');
+            abort_unless($schedule->canProcess(), 422, 'The payout must be ongoing before recording a claim.');
+            abort_unless($this->eligibility->recipientClearedForClaim($schedule, $entitlement), 422, 'The beneficiary must be cleared before recording a claim.');
             abort_unless($schedule->program->status === 'ACTIVE', 422, 'The program is not active.');
-            abort_unless($entitlement->amount > 0 && round((float) $schedule->entitlements()->sum('amount'), 2) <= (float) $schedule->available_funds, 422, 'Approved funding must cover the payout schedule.');
+            abort_unless($this->eligibility->barangayIsIncluded($senior, $schedule), 422, 'The senior is outside the selected barangays.');
+            abort_unless($entitlement->amount > 0 && round((float) $schedule->entitlements()->sum('amount'), 2) <= (float) $schedule->available_funds, 422, 'Funding must cover the payout schedule.');
             if (isset($data['reviewed_amount'])) {
                 abort_unless($data['reviewed_amount'] === $entitlement->amount && $data['reviewed_schedule_id'] === $schedule->id, 409, 'The payout details changed. Review the claim again.');
             }
-            $on = isset($entitlement->rule_snapshot['claim_window_months']) ? now()->startOfDay() : $entitlement->eligibility_on;
-            if ($reason = $this->eligibility->reason($senior, $entitlement->rule_snapshot, $on, $entitlement->milestone_age)) {
+            $rules = $this->eligibility->rulesFor($schedule->program, $entitlement->rule_snapshot);
+            $on = isset($rules['claim_window_months']) ? today() : $entitlement->eligibility_on;
+            if ($reason = $this->eligibility->reason($senior, $rules, $on, $entitlement->milestone_age)) {
                 throw ValidationException::withMessages(['claim' => $reason]);
+            }
+            $requiresAssignment = in_array($schedule->program->benefit_code, Program::MANUAL_PROGRAMS, true)
+                || ($entitlement->rule_snapshot['enrolled_only'] ?? false);
+            abort_if($requiresAssignment && ! $senior->activeAssignments()->where('program_id', $schedule->program_id)->exists(), 422, 'The beneficiary is no longer active in this program.');
+            if ($schedule->published_at !== null) {
+                abort_unless($schedule->recipients()->where('benefit_entitlement_id', $entitlement->id)->whereIn('outcome', ['PENDING', 'REVERSED'])->exists(), 409, 'This beneficiary is not scheduled for payout.');
+                if (! in_array($schedule->program->benefit_code, [...Program::DECEMBER_PROGRAMS, Program::EXPANDED_CENTENARIANS], true)) {
+                    abort_unless(SeniorCitizen::query()->onProgramMasterlist($schedule->program_id)->whereKey($senior->id)->exists(), 422, 'The beneficiary is no longer active in this program.');
+                }
+            }
+            abort_if(in_array($schedule->program->benefit_code, [Program::EXPANDED_CENTENARIANS, Program::PROVINCIAL_CENTENARIAN], true) && $this->centenarians->hasLegacyPayout($entitlement, $senior), 409, 'This milestone already has a payout.');
+            if (in_array($schedule->program->benefit_code, Program::DECEMBER_PROGRAMS, true)) {
+                $year = $this->eligibility->decemberClaimYear($entitlement);
+                abort_if($this->eligibility->hasDecemberClaim($senior, $year), 409, 'December assistance was already claimed for this year.');
+                if ($reason = $this->eligibility->mergedDecemberReason($schedule, $senior, $entitlement)) {
+                    throw ValidationException::withMessages(['claim' => $reason]);
+                }
+            } else {
+                $legacyPayouts = $this->eligibility->legacyPeriodPayouts($schedule->program_id, $rules['cadence'] ?? '', $entitlement->period_key);
+                abort_if($legacyPayouts?->where('senior_citizen_id', $senior->id)->exists(), 409, 'This benefit has already been paid for the same period.');
             }
             if ($entitlement->payments()->whereNull('reversed_at')->exists()) {
                 abort(409, 'This benefit has already been paid.');
@@ -97,7 +121,12 @@ class BenefitPayments
             $payment = BenefitPayment::query()->lockForUpdate()->findOrFail($payment->id);
             abort_if($payment->reversed_at || $entitlement->status !== BenefitStatus::Claimed, 409, 'Only an active claimed payment can be reversed.');
             $payment->update(['reversed_at' => now(), 'reversed_by' => auth()->id(), 'reversal_reason' => $reason]);
-            $entitlement->update(['status' => $schedule->status === 'CLOSED' ? BenefitStatus::Unclaimed : BenefitStatus::Unpaid, 'claimed_at' => null]);
+            $status = match (true) {
+                $schedule->status === 'CLOSED' => BenefitStatus::Unclaimed,
+                $schedule->published_at !== null => BenefitStatus::Pending,
+                default => BenefitStatus::Unpaid,
+            };
+            $entitlement->update(['status' => $status, 'claimed_at' => null]);
             $schedule->recipients()->where('benefit_entitlement_id', $entitlement->id)->update(['outcome' => 'REVERSED']);
             BenefitAudit::record('benefit.payment_reversed', $payment, ['reason' => $reason, 'original_reference' => $payment->reference_number]);
         });

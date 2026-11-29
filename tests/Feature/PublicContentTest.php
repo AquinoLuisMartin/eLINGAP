@@ -22,18 +22,19 @@ class PublicContentTest extends TestCase
         $program = Program::where('benefit_code', 'december-assistance')->sole();
         $program->update(['status' => 'ACTIVE']);
         $setting = SystemConfiguration::forceCreate(['key' => 'office_hours', 'value' => 'Synthetic original hours']);
-        $this->get('/')->assertSee('Annual December Senior Assistance')->assertSee('Synthetic original hours');
+        $this->get('/')->assertSee('December Assistance Program (60–89)')->assertSee('Synthetic original hours');
         $program->update(['name' => 'Localized Social Pension']);
         $setting->forceFill(['value' => 'Synthetic revised hours'])->save();
 
         $this->get('/')->assertSee('Localized Social Pension')->assertSee('Synthetic revised hours')
-            ->assertDontSee('Annual December Senior Assistance')->assertDontSee('Synthetic original hours');
+            ->assertDontSee('December Assistance Program (60–89)')->assertDontSee('Synthetic original hours');
     }
 
     #[TestWith(['/'])]
     #[TestWith(['/login'])]
     public function test_public_pages_show_supplied_office_details_without_demo_programs(string $path): void
     {
+        Program::query()->update(['status' => 'INACTIVE']);
         foreach (['office_address' => 'Synthetic office address', 'support_phone' => 'Synthetic office contact', 'office_hours' => 'Synthetic working days and hours'] as $key => $value) {
             SystemConfiguration::forceCreate(['key' => $key, 'value' => $value]);
         }
@@ -50,17 +51,17 @@ class PublicContentTest extends TestCase
     {
         $this->seed(BenefitProgramSeeder::class);
         Program::where('benefit_code', 'december-assistance')->update(['description' => 'Synthetic public description', 'default_amount' => 1250, 'budget' => 98765432.10, 'status' => 'ACTIVE']);
-        Program::where('benefit_code', 'lgu-age-90')->update(['status' => 'UPCOMING']);
+        Program::where('benefit_code', 'december-assistance-90')->update(['status' => 'UPCOMING']);
         Program::where('benefit_code', 'tss')->update(['status' => 'INACTIVE']);
         foreach (['office_name' => 'Synthetic office name', 'support_email' => 'office@example.test', 'support_phone' => 'Synthetic office contact', 'office_address' => 'Synthetic office address', 'office_hours' => 'Synthetic office hours', 'internal_setting' => 'PRIVATE-SETTING-MARKER'] as $key => $value) {
             SystemConfiguration::forceCreate(['key' => $key, 'value' => $value]);
         }
 
-        $response = $this->get($path)->assertOk()->assertSee('Annual December Senior Assistance')
+        $response = $this->get($path)->assertOk()->assertSee('December Assistance Program (60–89)')
             ->assertDontSee('Synthetic public description')->assertDontSee('1,250.00')
             ->assertSee('office@example.test')->assertSee('Synthetic office contact')
             ->assertSee('Synthetic office address')->assertSee('Synthetic office hours')
-            ->assertSee('LGU Age 90 Cash Gift')
+            ->assertSee('December Assistance Program (90)')->assertDontSee('LGU Age 90 Cash Gift')
             ->assertDontSee('T.S.S. - Tulong sa Senior')->assertDontSee('PRIVATE-SETTING-MARKER')
             ->assertDontSee('98,765,432.10')->assertDontSee('98765432.10');
 
@@ -94,7 +95,7 @@ class PublicContentTest extends TestCase
         $this->seed(BenefitProgramSeeder::class);
         Program::where('benefit_code', 'december-assistance')->update(['default_amount' => 1250, 'status' => 'ACTIVE']);
 
-        $this->get('/')->assertOk()->assertSee('Annual December Senior Assistance')->assertDontSee('1,250.00');
+        $this->get('/')->assertOk()->assertSee('December Assistance Program (60–89)')->assertDontSee('1,250.00');
     }
 
     #[TestWith(['/'])]
@@ -144,7 +145,7 @@ class PublicContentTest extends TestCase
             'benefit_rules' => ['cadence' => 'ANNUAL', 'cutoff' => '06-30', 'payout_month' => 12,
                 'october_conditions' => true, 'office_review' => true]]);
 
-        $this->get('/')->assertOk()->assertSeeInOrder(['T.S.S. - Tulong sa Senior', 'Annual December Senior Assistance'])
+        $this->get('/')->assertOk()->assertSeeInOrder(['T.S.S. - Tulong sa Senior', 'December Assistance Program (60–89)'])
             ->assertDontSee('06-30')->assertDontSee('An office request and record verification are required.');
     }
 }

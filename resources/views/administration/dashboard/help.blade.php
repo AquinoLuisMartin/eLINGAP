@@ -6,6 +6,6 @@
     @else
         <a class="task-row" href="{{ route('registrations.index') }}">Review senior registrations</a>
     @endcan
-    <a class="task-row" href="{{ route('benefits.workspace') }}">Review benefit reports and payments</a>
+    <a class="task-row" href="{{ route('reports.index') }}">Review benefit reports and payments</a>
     <a class="task-row" href="{{ route('administration.users.index') }}">Manage user accounts</a>
 </div></div>

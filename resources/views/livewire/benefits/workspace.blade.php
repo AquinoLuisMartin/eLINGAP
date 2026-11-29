@@ -1,6 +1,6 @@
 <div class="space-y-6">
     @unless ($payoutMode)
-        <x-staff.page-header title="Benefits Workspace" />
+        <x-staff.page-header title="Payout schedules" />
     @endunless
     <x-benefit-errors />
     @can('manage', \App\Models\BenefitSchedule::class)
@@ -27,7 +27,7 @@
                             <label class="field-label"><span data-field-label>Agency</span><input wire:model="newProgram.agency" maxlength="180" required></label>
                             <div class="field-label"><label data-select-label>Government level</label><x-select label="Government level" wire:model="newProgram.government_level"><option value="LGU">Local government</option><option value="PROVINCIAL">Provincial government</option><option value="NATIONAL">National government</option></x-select></div>
                             <div class="field-label"><label data-select-label>Benefit frequency</label><x-select label="Benefit frequency" wire:model.live="newProgram.cadence"><option value="ANNUAL">Annual</option><option value="QUARTERLY">Quarterly</option><option value="SEMIANNUAL">Every six months</option><option value="ON_DEMAND">Upon request</option></x-select></div>
-                            <p class="text-sm text-slate-500">Configure milestone ages and cutoffs in <a class="text-button" href="{{ route('benefits.programs') }}">Program rules</a>.</p>
+                            <p class="text-sm text-slate-500">Configure milestone ages and cutoffs in <a class="text-button" href="{{ route('benefits.programs') }}">Benefit Programs</a>.</p>
                         </fieldset>
                     @endif
                     <div class="flex flex-wrap items-start gap-3">
@@ -43,12 +43,15 @@
                     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <label class="field-label"><span data-field-label>Payout location</span><input wire:model="form.location" required maxlength="250" placeholder="Enter payout venue"></label>
                         <label class="field-label"><span data-field-label>Batch name <span class="text-xs font-normal">(optional)</span></span><input wire:model="form.batch_name" maxlength="100" placeholder="Batch 1"></label>
+                        @if (filled($form['program_id']) && $selectedCadence !== 'MILESTONE')
+                            <label class="field-label"><span data-field-label>Benefit period</span><input wire:model.live.debounce.350ms="form.period_key" required maxlength="40"></label>
+                        @endif
                     </div>
                     <section class="grid grid-cols-1 gap-x-4 gap-y-3 border-t border-[var(--line)] pt-4 sm:grid-cols-2" aria-labelledby="schedule-funding-heading">
                         <h4 id="schedule-funding-heading" class="text-base font-semibold sm:col-span-2">Funding</h4>
-                        <label class="field-label"><span data-field-label>Cash aid per recipient (PHP)</span><input wire:model="form.amount" type="text" inputmode="decimal" aria-describedby="schedule-amount-help"><span id="schedule-amount-help" class="field-helper">Blank = pending funding. Milestones use program amounts.</span></label>
+                        <label class="field-label"><span data-field-label>Cash aid per recipient (PHP)</span><input wire:model="form.amount" type="text" inputmode="decimal" aria-describedby="schedule-amount-help" @readonly(in_array($selectedProgram?->benefit_code, \App\Models\Program::DECEMBER_PROGRAMS, true))><span id="schedule-amount-help" class="field-helper">{{ in_array($selectedProgram?->benefit_code, \App\Models\Program::DECEMBER_PROGRAMS, true) ? 'Fixed program amount.' : 'Blank = pending funding. Milestones use program amounts.' }}</span></label>
                         @if ($form['program_id'] === 'other' || $selectedProgram?->status === 'UPCOMING')
-                            <label class="flex items-start gap-2 text-sm sm:col-span-2"><input type="checkbox" wire:model="historicalClaimsChecked" class="mt-1 shrink-0" required><span data-field-label>I reviewed the program rules and historical claims. Activate this program when the schedule is created.</span></label>
+                            <label class="flex items-start gap-2 text-sm sm:col-span-2"><input type="checkbox" wire:model="historicalClaimsChecked" class="mt-1 shrink-0" required><span data-field-label>Activate this program for payout scheduling.</span></label>
                         @endif
                     </section>
                     </div>

@@ -33,9 +33,9 @@
                             'Barangay' => $record->seniorCitizen->barangay->name,
                             'Program' => $isBenefit ? $record->program->name : $record->schedule->program->name,
                             'Payout period' => $isBenefit ? $record->period_key : $record->schedule->scheduled_on->format('M j, Y'),
-                            'Approved amount' => $record->amount !== null ? \App\Support\PhilippineCurrency::format($review['reviewed_amount'] ?? $record->amount) : 'Not yet assigned',
-                            'Payout status' => $isBenefit ? ($record->schedule?->status ?? 'Not scheduled') : $record->schedule->status,
-                            'Claim status' => in_array($record->status->value, ['CLAIMED', 'RELEASED']) ? 'Claimed' : ucfirst(strtolower($record->status->value)),
+                            'Payout amount' => $record->amount !== null ? \App\Support\PhilippineCurrency::format($review['reviewed_amount'] ?? $record->amount) : 'Not yet assigned',
+                            'Payout status' => $isBenefit ? ($record->schedule?->workflowLabel() ?? 'Not scheduled') : $record->schedule->status,
+                            'Claim status' => match ($record->status->value) { 'CLAIMED', 'RELEASED' => 'Claimed', 'UNPAID' => 'Pending', default => ucfirst(strtolower($record->status->value)) },
                         ] as $label => $value)
                             <div wire:key="payout-detail-{{ $loop->index }}"><dt class="text-xs text-[var(--muted)]">{{ $label }}</dt><dd class="mt-1 wrap-anywhere font-medium">{{ $value }}</dd></div>
                         @endforeach
@@ -69,7 +69,7 @@
                         @endif
                     @elseif (! in_array($record->status->value, ['CLAIMED', 'RELEASED']))
                         <div class="flex flex-col items-start gap-2">
-                            <p class="text-xs text-[var(--muted)]">{{ in_array($record->status->value, ['CLAIMED', 'RELEASED']) ? 'This payout has already been claimed.' : 'Claim recording requires an approved, funded benefit schedule, staff review and a due payout date.' }}</p>
+                            <p class="text-xs text-[var(--muted)]">Claim recording requires an ongoing payout, a scheduled beneficiary, and available funding.</p>
                         </div>
                     @endif
                     @if ($isBenefit && $record->payments->isNotEmpty())

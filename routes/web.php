@@ -32,6 +32,8 @@ use App\Http\Controllers\Sms\SmsTemplateController;
 use App\Http\Middleware\AuditActivity;
 use App\Http\Middleware\EnsureCurrentCredentials;
 use App\Http\Middleware\EnsurePreviewIsLocal;
+use App\Models\BenefitSchedule;
+use App\Models\Program;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -77,6 +79,8 @@ Route::middleware(['auth', 'auth.session', 'active', EnsureCurrentCredentials::c
     Route::delete('registrations/import/{token}', [SeniorImportController::class, 'destroy'])->whereUuid('token')->name('registrations.import.destroy');
     Route::view('benefits', 'benefits.page')->name('benefits.workspace');
     Route::view('benefits/programs', 'benefits.page')->name('benefits.programs');
+    Route::get('benefits/programs/{program}/edit', fn (Program $program) => view('benefits.edit', compact('program')))
+        ->can('manage', BenefitSchedule::class)->name('benefits.programs.edit');
     Route::post('logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
 
     Route::get('senior-id/officials', [SeniorCitizenIdController::class, 'officials'])->name('senior-id.officials');
@@ -102,11 +106,15 @@ Route::middleware(['auth', 'auth.session', 'active', EnsureCurrentCredentials::c
     Route::patch('applications/{application}/status', [ApplicationController::class, 'updateStatus'])->name('applications.status.update');
     Route::get('programs/{program}/beneficiaries', [BeneficiaryController::class, 'index'])->name('programs.beneficiaries.index');
     Route::post('programs/{program}/beneficiaries', [BeneficiaryController::class, 'store'])->name('programs.beneficiaries.store');
-    Route::get('payouts', [PayoutController::class, 'index'])->name('payouts.index');
+    Route::get('payouts', [PayoutController::class, 'home'])->name('payouts.home');
+    Route::get('payouts/records', [PayoutController::class, 'index'])->name('payouts.index');
     Route::get('payouts/{payout}', [PayoutController::class, 'show'])->name('payouts.show');
     Route::patch('payouts/{payout}/status', [PayoutController::class, 'updateStatus'])->name('payouts.status.update');
     Route::patch('payouts/{payout}/reverse', [PayoutController::class, 'reverse'])->name('payouts.reverse');
     Route::get('payout-schedules', [PayoutScheduleController::class, 'index'])->name('payout-schedules.index');
+    Route::get('payout-schedules/processing', [PayoutScheduleController::class, 'index'])->name('payout-schedules.processing');
+    Route::get('payout-schedules/history', [PayoutScheduleController::class, 'index'])->name('payout-schedules.history');
+    Route::get('payout-schedules/batches/{benefitSchedule}', [PayoutScheduleController::class, 'manage'])->name('payout-schedules.manage');
     Route::get('payout-schedules/create', [PayoutScheduleController::class, 'create'])->name('payout-schedules.create');
     Route::post('payout-schedules', [PayoutScheduleController::class, 'store'])->name('payout-schedules.store');
     Route::get('payout-schedules/{payoutSchedule}', [PayoutScheduleController::class, 'show'])->name('payout-schedules.show');

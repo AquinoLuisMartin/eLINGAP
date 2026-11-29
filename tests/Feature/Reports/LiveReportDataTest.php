@@ -11,7 +11,6 @@ use App\Models\BenefitSchedule;
 use App\Models\Program;
 use App\Models\SeniorCitizen;
 use App\Models\User;
-use App\Services\Benefits\BenefitAssignment;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -126,7 +125,7 @@ class LiveReportDataTest extends TestCase
         }
     }
 
-    public function test_beneficiary_report_requires_staff_selection_and_reflects_saved_resolution(): void
+    public function test_beneficiary_report_lists_each_active_program_assignment(): void
     {
         $this->actingAs(User::factory()->create());
         $area = Barangay::create(['name' => 'Synthetic North', 'code' => 'N']);
@@ -137,19 +136,15 @@ class LiveReportDataTest extends TestCase
         }
 
         $preview = $this->get(route('reports.workspace', ['type' => 'beneficiaries']))->assertOk();
-        $this->assertSame(1, $preview->viewData('records')->total());
-        $this->assertSame(['Confirmed assignments' => 0, 'Program selection required' => 1], $preview->viewData('summary'));
-        $row = $preview->viewData('report')->row('beneficiaries', $preview->viewData('records')->first());
-        $this->assertSame('Program selection required', $row[7]);
-        $this->assertSame(0, $this->get(route('reports.workspace', ['type' => 'beneficiaries', 'program_id' => $programs->first()->id]))->viewData('records')->total());
-
-        app(BenefitAssignment::class)->resolve($senior, $programs->last());
+        $this->assertSame(2, $preview->viewData('records')->total());
+        $this->assertSame(['Confirmed assignments' => 2], $preview->viewData('summary'));
+        $this->assertSame(1, $this->get(route('reports.workspace', ['type' => 'beneficiaries', 'program_id' => $programs->first()->id]))->viewData('records')->total());
 
         $resolved = $this->get(route('reports.workspace', ['type' => 'beneficiaries', 'program_id' => $programs->last()->id]))->assertOk();
         $this->assertSame(1, $resolved->viewData('records')->total());
-        $this->assertSame(['Confirmed assignments' => 1, 'Program selection required' => 0], $resolved->viewData('summary'));
+        $this->assertSame(['Confirmed assignments' => 1], $resolved->viewData('summary'));
         $this->assertDatabaseCount('beneficiaries', 2);
-        $this->assertSame(1, Beneficiary::where('status', 'INACTIVE')->count());
+        $this->assertSame(0, Beneficiary::where('status', 'INACTIVE')->count());
     }
 
     public function test_application_log_uses_saved_reviews_and_never_treats_submission_as_review(): void

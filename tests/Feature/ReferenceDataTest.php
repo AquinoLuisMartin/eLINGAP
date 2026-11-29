@@ -23,7 +23,9 @@ class ReferenceDataTest extends TestCase
         $this->artisan('app:sync-reference-data', ['--source' => $this->source($this->data())])->assertSuccessful();
 
         foreach (array_keys($this->data()) as $table) {
-            if ($table === 'sms_templates') {
+            if ($table === 'programs') {
+                $this->assertDatabaseCount($table, 3);
+            } elseif ($table === 'sms_templates') {
                 $this->assertDatabaseMissing($table, ['name' => 'Synthetic template']);
             } else {
                 $this->assertDatabaseEmpty($table);
@@ -38,7 +40,7 @@ class ReferenceDataTest extends TestCase
         $source = $this->source($this->data());
         $this->artisan('app:sync-reference-data', ['--source' => $source, '--commit' => true])->assertSuccessful();
         DB::table('barangays')->update(['name' => 'Preserved barangay', 'is_active' => false]);
-        DB::table('programs')->update(['name' => 'Preserved program', 'default_amount' => 999]);
+        DB::table('programs')->where('name', $this->data()['programs'][0]['name'])->update(['name' => 'Preserved program', 'default_amount' => 999]);
         DB::table('sms_templates')->where('name', 'Synthetic template')->update(['body' => 'Preserved template']);
         DB::table('system_configurations')->where('key', 'municipality')->update(['value' => 'Preserved town']);
         $user = User::factory()->create();
@@ -51,7 +53,7 @@ class ReferenceDataTest extends TestCase
         $this->assertDatabaseHas('sms_templates', ['body' => 'Preserved template']);
         $this->assertDatabaseHas('system_configurations', ['key' => 'municipality', 'value' => 'Preserved town']);
         $this->assertDatabaseCount('barangays', 1);
-        $this->assertDatabaseCount('programs', 1);
+        $this->assertDatabaseCount('programs', 4);
         $this->assertDatabaseCount('sms_templates', 2);
         $this->assertDatabaseCount('users', 1);
         $this->assertSame($account, $user->fresh()->getAttributes());
@@ -103,7 +105,7 @@ class ReferenceDataTest extends TestCase
         $this->artisan('app:sync-reference-data', ['--source' => $this->source($data), '--commit' => true])->assertFailed();
 
         $this->assertDatabaseEmpty('roles');
-        $this->assertDatabaseEmpty('programs');
+        $this->assertDatabaseCount('programs', 3);
     }
 
     public function test_database_failure_rolls_back_the_entire_reference_import(): void
@@ -115,7 +117,7 @@ class ReferenceDataTest extends TestCase
 
         $this->assertDatabaseEmpty('roles');
         $this->assertDatabaseEmpty('barangays');
-        $this->assertDatabaseEmpty('programs');
+        $this->assertDatabaseCount('programs', 3);
     }
 
     public function test_location_seeding_fills_missing_values_and_preserves_configured_values(): void

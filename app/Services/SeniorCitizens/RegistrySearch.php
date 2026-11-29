@@ -25,7 +25,7 @@ class RegistrySearch
 
     public function data(array $filters, int $page = 1): array
     {
-        $query = SeniorCitizen::query()->with(['barangay:id,name', 'activeAssignments:id,senior_citizen_id,program_id', 'activeAssignments.program:id,name'])
+        $query = SeniorCitizen::query()->with(['barangay:id,name', 'activeAssignments:id,senior_citizen_id,program_id', 'activeAssignments.program:id,name,benefit_code'])
             ->when(filled(trim($filters['search'] ?? '')), fn ($query) => $query->searchable($filters['search'], $filters['search_by'] ?? 'all'))
             ->when($filters['barangay_id'] ?? null, fn ($query, $id) => $query->where('barangay_id', $id))
             ->when($filters['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
@@ -36,8 +36,7 @@ class RegistrySearch
                     '80+' => $query->where('birth_date', '<=', today()->subYears(80)),
                 };
             })
-            ->when($filters['program_id'] ?? null, fn ($query, $programId) => $query->has('activeAssignments', '=', 1)
-                ->whereRelation('activeAssignments', 'program_id', $programId))
+            ->when($filters['program_id'] ?? null, fn ($query, $programId) => $query->onProgramMasterlist((int) $programId))
             ->when($filters['benefit'] ?? null, function ($query, $benefit) {
                 match ($benefit) {
                     'PENSIONER' => $query->where(fn ($pensions) => $pensions->where('has_national_pension', true)->orWhere('has_local_pension', true)),
@@ -60,8 +59,10 @@ class RegistrySearch
             [today()->subYears(70), today()->subYears(80)->addDay(), today()->subYears(70), today()->subYears(80)]
         )->first();
 
+        $query->select(['id', 'barangay_id', 'osca_id_number', 'first_name', 'middle_name', 'last_name', 'name_suffix', 'birth_date', 'status', 'verified_at', 'id_generated_at', 'has_national_pension', 'has_local_pension']);
+
         return [
-            'seniorCitizens' => (clone $query)->select(['id', 'barangay_id', 'osca_id_number', 'first_name', 'middle_name', 'last_name', 'name_suffix', 'birth_date', 'status', 'verified_at', 'id_generated_at', 'has_national_pension', 'has_local_pension'])->orderBy('id')->paginate(15, ['*'], 'page', $page)->withPath(route('senior-citizens.index'))->appends($filters),
+            'seniorCitizens' => $query->orderBy('id')->paginate(15, ['*'], 'page', $page)->withPath(route('senior-citizens.index'))->appends($filters),
             'counts' => [
                 'Total registry' => (int) $counts->total,
                 'Age 60–69' => (int) $counts->age_60_69,

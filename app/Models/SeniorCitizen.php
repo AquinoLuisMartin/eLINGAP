@@ -159,8 +159,8 @@ class SeniorCitizen extends Model
     #[Scope]
     protected function onProgramMasterlist(Builder $query, int $programId): Builder
     {
-        return $query->where('status', 'VERIFIED')->has('activeAssignments', '=', 1)
-            ->whereHas('activeAssignments', fn (Builder $assignments) => $assignments->where('program_id', $programId));
+        return $query->where('status', 'VERIFIED')->whereNull('died_on')->whereNull('death_declared_at')
+            ->whereRelation('activeAssignments', 'program_id', $programId);
     }
 
     #[Scope]

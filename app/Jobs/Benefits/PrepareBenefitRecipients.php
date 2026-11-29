@@ -5,6 +5,7 @@ namespace App\Jobs\Benefits;
 use App\Services\Benefits\BenefitRecipientPreparation;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
+use Throwable;
 
 class PrepareBenefitRecipients implements ShouldQueue
 {
@@ -21,5 +22,10 @@ class PrepareBenefitRecipients implements ShouldQueue
     public function handle(BenefitRecipientPreparation $preparation): void
     {
         $preparation->process($this->scheduleId, $this->token, $this->cursor, $this->requestedBy, true);
+    }
+
+    public function failed(?Throwable $exception): void
+    {
+        app(BenefitRecipientPreparation::class)->fail($this->scheduleId, $this->token, $this->cursor, $this->requestedBy);
     }
 }
