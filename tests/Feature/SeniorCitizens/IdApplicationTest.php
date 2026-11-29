@@ -419,6 +419,22 @@ class IdApplicationTest extends TestCase
             ->assertHasErrors(['birthCertificateFile', 'identificationFile', 'form.id_type_id']);
     }
 
+    public function test_identity_uploads_display_the_original_filenames_when_returning_to_requirements(): void
+    {
+        $this->actingAs(User::factory()->create());
+
+        Livewire::test(IdApplication::class)->set('form', $this->input())
+            ->set('birthCertificateFile', UploadedFile::fake()->createWithContent('Proof of Age.PDF', $this->documentContents()))
+            ->set('identificationFile', UploadedFile::fake()->createWithContent('Government ID.pdf', $this->documentContents()))
+            ->call('next')->assertSet('step', 1)->call('back')->assertSet('step', 0)
+            ->assertSeeHtml('title="Proof of Age.PDF">Proof of Age.PDF')
+            ->assertSeeHtml('title="Government ID.pdf">Government ID.pdf')
+            ->assertDontSee('No file chosen')
+            ->set('identificationFile', UploadedFile::fake()->createWithContent('Replacement ID.pdf', $this->documentContents()))
+            ->assertSeeHtml('title="Replacement ID.pdf">Replacement ID.pdf')
+            ->assertDontSee('Government ID.pdf');
+    }
+
     public function test_the_wizard_loads_active_id_types_and_rejects_unavailable_selections(): void
     {
         $this->actingAs(User::factory()->create());

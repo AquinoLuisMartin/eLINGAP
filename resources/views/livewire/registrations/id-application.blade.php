@@ -50,6 +50,11 @@
                                     </x-registration-field>
                                 @endif
                                 @if ($key === 'identity' || $selectedIdType?->code !== \App\Models\IdType::NO_VALID_ID)
+                                    @php
+                                        $attachedFile = $this->{$uploadField};
+                                        $filename = $attachedFile instanceof \Livewire\Features\SupportFileUploads\TemporaryUploadedFile && ! $errors->has($uploadField)
+                                            ? $attachedFile->getClientOriginalName() : null;
+                                    @endphp
                                     <x-registration-field :name="$uploadField" :label="$uploadLabel" required class="[&>.field-error]:mt-0! [&>.field-error]:text-xs!"
                                         x-on:change.capture="
                                             const input = $event.target;
@@ -60,11 +65,18 @@
                                                 $wire.rejectIdentityDocument(@js($uploadField));
                                             }
                                         ">
-                                        <input type="file" id="{{ $uploadField }}" wire:model="{{ $uploadField }}" accept="{{ $documentAccept }}" data-error-display="inline"
+                                        <input type="file" id="{{ $uploadField }}" wire:model="{{ $uploadField }}" accept="{{ $documentAccept }}" data-error-display="inline" class="peer sr-only!"
                                             x-on:registration-document-rejected.window="if ($event.detail.field === $el.id) $el.value = ''"
-                                            wire:loading.attr="disabled" wire:target="{{ $uploadField }}" aria-describedby="registration-file-help{{ $errors->has($uploadField) ? ' '.$uploadField.'-error' : '' }}" aria-invalid="{{ $errors->has($uploadField) ? 'true' : 'false' }}" aria-required="true">
-                                        <span wire:loading wire:target="{{ $uploadField }}" class="text-sm text-[var(--muted)]" role="status">Uploading document...</span>
-                                        @if ($this->{$uploadField} instanceof \Livewire\Features\SupportFileUploads\TemporaryUploadedFile && ! $errors->has($uploadField))
+                                            wire:loading.attr="disabled" wire:target="{{ $uploadField }}" aria-describedby="registration-file-help {{ $uploadField }}-filename{{ $errors->has($uploadField) ? ' '.$uploadField.'-error' : '' }}" aria-invalid="{{ $errors->has($uploadField) ? 'true' : 'false' }}" aria-required="true">
+                                        <label for="{{ $uploadField }}" aria-hidden="true" class="group flex min-h-11 min-w-0 cursor-pointer items-stretch overflow-hidden rounded-lg border border-[var(--line)] bg-[var(--paper)] text-sm peer-aria-invalid:border-red-600 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-[var(--blue)] peer-disabled:cursor-not-allowed peer-disabled:opacity-60 dark:peer-aria-invalid:border-red-400">
+                                            <span class="flex shrink-0 items-center border-e border-[var(--line)] bg-[var(--white)] px-3 whitespace-nowrap group-hover:text-[var(--blue)]">Choose File</span>
+                                            <span class="flex min-w-0 flex-1 items-center px-3 py-2">
+                                                <span class="min-w-0 wrap-anywhere whitespace-normal leading-snug" wire:loading.remove wire:target="{{ $uploadField }}" title="{{ $filename }}">{{ $filename ?? 'No file chosen' }}</span>
+                                                <span wire:loading wire:target="{{ $uploadField }}">Uploading document...</span>
+                                            </span>
+                                        </label>
+                                        <span id="{{ $uploadField }}-filename" class="sr-only" role="status">{{ $filename ? 'Attached file: '.$filename : 'No file chosen' }}</span>
+                                        @if ($filename !== null)
                                             <span wire:loading.remove wire:target="{{ $uploadField }}" class="text-sm text-[var(--muted)]" role="status">
                                                 <x-admin.icon name="check" size="15" class="me-1 inline-block align-text-bottom" />
                                                 File attached
