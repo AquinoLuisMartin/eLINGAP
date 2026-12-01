@@ -216,14 +216,13 @@ class PayoutDetailsTest extends TestCase
             ->assertSet('payoutId', null)->assertDontSeeHtml('wire:submit="reviewClaim"')->assertDontSeeHtml('wire:click="startClaim"');
         $this->assertSame('CLAIMED', $entry->fresh()->status->value);
         $this->assertDatabaseHas('benefit_payments', ['benefit_entitlement_id' => $entry->id, 'claimant_type' => $method, 'recorded_by' => auth()->id(), 'external_reference' => null]);
-        $modal->call('startClaim')->assertSee('Start the funded payout before recording a claim.');
+        $modal->call('startClaim')->assertSee('Start the payout before recording a claim.');
         $this->assertDatabaseCount('benefit_payments', 1);
     }
 
     #[TestWith(['CLOSED', 500])]
     #[TestWith(['DRAFT', 500])]
-    #[TestWith(['APPROVED', 0])]
-    public function test_unclaimed_payouts_without_an_approved_funded_schedule_remain_view_only(string $status, int $funds): void
+    public function test_unclaimed_payouts_without_an_approved_schedule_remain_view_only(string $status, int $funds): void
     {
         $this->actingAs(User::factory()->create());
         $entry = $this->entry();
@@ -359,9 +358,8 @@ class PayoutDetailsTest extends TestCase
     }
 
     #[TestWith(['DRAFT', 500, 'UNPAID'])]
-    #[TestWith(['APPROVED', 0, 'UNPAID'])]
     #[TestWith(['APPROVED', 500, 'PENDING'])]
-    public function test_claim_recording_is_blocked_without_approval_funding_or_recipient_review(string $scheduleStatus, int $funds, string $status): void
+    public function test_claim_recording_is_blocked_without_approval_or_recipient_review(string $scheduleStatus, int $funds, string $status): void
     {
         $this->actingAs(User::factory()->create());
         $entry = $this->entry();
@@ -374,17 +372,18 @@ class PayoutDetailsTest extends TestCase
         $this->assertDatabaseCount('benefit_payments', 0);
     }
 
-    public function test_changed_funding_between_review_and_confirmation_blocks_payment(): void
+    public function test_a_claim_can_be_recorded_with_zero_available_funds(): void
     {
         $this->actingAs(User::factory()->create());
         $entry = $this->entry();
-        $modal = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)->set('form.identity_checked', true)->set('form.authorization_checked', true)->call('reviewClaim');
         $entry->schedule->update(['available_funds' => 0]);
 
-        $modal->call('confirmClaim')->assertSee('Claim not saved');
+        Livewire::test(Details::class)->call('open', 'benefit', $entry->id)->assertViewHas('canClaim', true)
+            ->set('form.identity_checked', true)->set('form.authorization_checked', true)->call('reviewClaim')
+            ->call('confirmClaim')->assertSee('Claim recorded successfully.');
 
-        $this->assertDatabaseCount('benefit_payments', 0);
-        $this->assertSame('UNPAID', $entry->fresh()->status->value);
+        $this->assertDatabaseCount('benefit_payments', 1);
+        $this->assertSame('CLAIMED', $entry->fresh()->status->value);
     }
 
     public function test_two_payouts_for_one_senior_are_claimed_independently(): void

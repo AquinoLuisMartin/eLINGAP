@@ -34,8 +34,6 @@ class SchedulePanel extends Component
 
     public string $amount = '';
 
-    public string $funds = '0';
-
     public string $claimant = 'SELF';
 
     public bool $requirementsChecked = false;
@@ -72,7 +70,6 @@ class SchedulePanel extends Component
         $this->smsOnly = $smsOnly;
         $schedule = $this->schedule();
         $this->amount = $schedule->amount ?? '';
-        $this->funds = $schedule->available_funds;
         $this->message = app(BenefitSms::class)->template($schedule);
     }
 
@@ -125,9 +122,9 @@ class SchedulePanel extends Component
 
     public function fund(BenefitScheduling $service): void
     {
-        $this->validate(['amount' => ['nullable', 'numeric', 'min:0.01', 'max:9999999999.99'], 'funds' => ['required', 'numeric', 'min:0', 'max:999999999999.99']]);
-        $service->fund($this->schedule(), $this->amount ?: null, $this->funds);
-        $this->notice = 'Funding recorded. Previously recorded entitlement amounts were preserved.';
+        $this->validate(['amount' => ['nullable', 'numeric', 'min:0.01', 'max:9999999999.99']]);
+        $service->fund($this->schedule(), $this->amount ?: null);
+        $this->notice = 'Payout amount saved. Existing recipient amounts were preserved.';
     }
 
     public function close(BenefitScheduling $service): void

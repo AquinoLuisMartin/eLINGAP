@@ -9,7 +9,6 @@
             <p>{{ number_format($recipientTotal) }} recipients</p>
             @if ($schedule->status === 'DRAFT')
                 <p>Required: PHP {{ number_format((float) $requiredFunds, 2) }}</p>
-                <p>Available: PHP {{ number_format((float) $schedule->available_funds, 2) }}</p>
             @endif
         </div>
     </div>
@@ -72,16 +71,15 @@
         @can('manage', \App\Models\BenefitSchedule::class)
             @if ($schedule->status === 'DRAFT')
                 <form wire:submit="fund" class="my-4 flex flex-wrap items-end gap-3">
-                    <label class="field-label">Amount for unfunded entitlements<input wire:model="amount" type="number" step="0.01" min="0.01"></label>
-                    <label class="field-label">Available funds<input wire:model="funds" type="number" step="0.01" min="0" required></label>
-                    <button class="secondary-button" wire:loading.attr="disabled">Save funding</button>
+                    <label class="field-label">Payout amount for recipients without one<input wire:model="amount" type="number" step="0.01" min="0.01"></label>
+                    <button class="secondary-button" wire:loading.attr="disabled">Save payout amount</button>
                 </form>
                 @if ($requiresRecipientReview)
                     <label class="field-label">Review or exclusion note<textarea wire:model="reviewNote" rows="2" maxlength="1000" placeholder="Required when excluding a recipient"></textarea></label>
                 @endif
                 <div class="my-4 flex flex-wrap gap-3">
                     <button type="button" class="secondary-button" wire:click="regenerate" wire:loading.attr="disabled">Refresh eligibility list</button>
-                    <button type="button" class="primary-button" wire:click="publish" data-confirm-title="Publish payout schedule?" data-confirm="Confirm the beneficiary list and funding for this payout." data-confirm-label="Publish schedule" wire:loading.attr="disabled" @disabled($schedule->preparation_token || $schedule->preparation_failed_at || ! $recipientTotal)>Publish schedule</button>
+                    <button type="button" class="primary-button" wire:click="publish" data-confirm-title="Publish payout schedule?" data-confirm="Confirm the beneficiary list and payout amounts." data-confirm-label="Publish schedule" wire:loading.attr="disabled" @disabled($schedule->preparation_token || $schedule->preparation_failed_at || ! $recipientTotal)>Publish schedule</button>
                     <button type="button" class="secondary-button" wire:click="cancel" data-confirm-title="Cancel this draft?" data-confirm="Included benefits will be available for future schedules." data-confirm-label="Cancel draft" data-confirm-tone="danger" wire:loading.attr="disabled">Cancel draft</button>
                 </div>
             @elseif ($schedule->isPublished())

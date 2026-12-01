@@ -41,7 +41,7 @@ class BenefitPayments
             abort_unless($this->eligibility->recipientClearedForClaim($schedule, $entitlement), 422, 'The beneficiary must be cleared before recording a claim.');
             abort_unless($schedule->program->status === 'ACTIVE', 422, 'The program is not active.');
             abort_unless($this->eligibility->barangayIsIncluded($senior, $schedule), 422, 'The senior is outside the selected barangays.');
-            abort_unless($entitlement->amount > 0 && round((float) $schedule->entitlements()->sum('amount'), 2) <= (float) $schedule->available_funds, 422, 'Funding must cover the payout schedule.');
+            abort_unless($entitlement->amount > 0, 422, 'A positive payout amount is required.');
             if (isset($data['reviewed_amount'])) {
                 abort_unless($data['reviewed_amount'] === $entitlement->amount && $data['reviewed_schedule_id'] === $schedule->id, 409, 'The payout details changed. Review the claim again.');
             }

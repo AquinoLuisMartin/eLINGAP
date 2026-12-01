@@ -487,17 +487,19 @@ class BenefitWorkflowTest extends TestCase
         $this->assertSame(0, $this->schedule('december-assistance-'.$age, ['barangay_ids' => [$eligible->barangay_id]])->entitlements()->count());
     }
 
-    public function test_automatic_draft_requires_funding_before_publishing_without_recipient_review(): void
+    public function test_automatic_draft_requires_recipient_amounts_to_publish_without_available_funds(): void
     {
         $this->senior();
-        $schedule = $this->schedule('december-assistance', ['available_funds' => '499']);
+        $schedule = $this->schedule('december-assistance', ['available_funds' => '0']);
+        $schedule->update(['amount' => null]);
+        $schedule->entitlements()->update(['amount' => null]);
         $this->assertDatabaseCount('beneficiaries', 0);
         $panel = Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])
             ->assertDontSee('Check and include')->assertDontSee('Review or exclusion note')->assertDontSee('Needs staff review')
-            ->assertDontSeeHtml('<th scope="col">Action</th>');
+            ->assertDontSeeHtml('<th scope="col">Action</th>')->assertDontSee('Available funds');
         $panel->call('publish')->assertHasErrors('publish');
         $this->assertDatabaseEmpty('beneficiaries');
-        app(BenefitScheduling::class)->fund($schedule, '500', '500');
+        $panel->set('amount', '500')->call('fund')->assertHasNoErrors();
         $panel->call('publish')->assertHasNoErrors();
         $this->assertSame('APPROVED', $schedule->fresh()->status);
         $this->assertDatabaseHas('beneficiaries', ['program_id' => $schedule->program_id, 'senior_citizen_id' => $schedule->entitlements()->sole()->senior_citizen_id, 'assigned_by' => auth()->id(), 'status' => 'ACTIVE']);
@@ -703,7 +705,7 @@ class BenefitWorkflowTest extends TestCase
         $national = $this->schedule('national-social-pension', ['period_key' => '2026-Q4', 'amount' => null]);
         $local = $this->schedule('local-social-pension', ['period_key' => '2026-H2']);
         $this->assertNull($national->entitlements()->sole()->amount);
-        app(BenefitScheduling::class)->fund($national, '1000', '1000');
+        app(BenefitScheduling::class)->fund($national, '1000');
         $this->assertSame('1000.00', $national->entitlements()->sole()->amount);
         $this->assertSame('500.00', $local->entitlements()->sole()->amount);
     }
@@ -911,11 +913,11 @@ class BenefitWorkflowTest extends TestCase
         $this->senior();
         $schedule = $this->schedule();
         $schedule->program->update(['default_amount' => 700, 'benefit_rules' => ['cadence' => 'ANNUAL']]);
-        app(BenefitScheduling::class)->fund($schedule, '700', '1000');
+        app(BenefitScheduling::class)->fund($schedule, '700');
         $this->assertSame('500.00', $schedule->entitlements()->sole()->amount);
         $this->assertSame(89, $schedule->fresh()->rule_snapshot['age_max']);
         $this->publishAndStart($schedule);
-        Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])->set('amount', '900')->set('funds', '2000')->call('fund')->assertStatus(409);
+        Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])->set('amount', '900')->call('fund')->assertStatus(409);
     }
 
     public function test_staff_cannot_reverse_payment_or_claim_a_recipient_from_another_schedule(): void
@@ -1368,17 +1370,17 @@ class BenefitWorkflowTest extends TestCase
         $component->call('export')->assertStatus(429);
     }
 
-    public function test_unchanged_funding_does_not_add_events_but_changed_funds_are_audited(): void
+    public function test_only_changed_payout_amounts_are_audited(): void
     {
         $schedule = $this->schedule();
         $service = app(BenefitScheduling::class);
-        $service->fund($schedule, '500.00', '10000.00');
+        $service->fund($schedule, '500.00');
         $this->assertSame(0, AuditLog::where('action', 'benefit.schedule_funded')->count());
-        $service->fund($schedule, '500', '20000');
-        $service->fund($schedule, '500.00', '20000.00');
+        $service->fund($schedule, '700');
+        $service->fund($schedule, '700.00');
 
         $this->assertSame(1, AuditLog::where('action', 'benefit.schedule_funded')->count());
-        $this->assertSame('20000.00', $schedule->fresh()->available_funds);
+        $this->assertSame('700.00', $schedule->fresh()->amount);
     }
 
     public function test_identical_recipient_review_is_not_logged_again_but_a_new_reviewer_is_recorded(): void

@@ -129,15 +129,10 @@ class BenefitScheduling
                 ->orWhere('status', '!=', BenefitStatus::Pending)->when($requiresReview, fn ($query) => $query->orWhereNull('reviewed_at')))->exists()) {
                 throw ValidationException::withMessages(['publish' => $requiresReview
                     ? 'Review every included recipient and set an amount before publishing.'
-                    : 'The schedule must have eligible recipients with funded, pending benefits before publishing.']);
+                    : 'The schedule must have eligible recipients with pending benefits and payout amounts before publishing.']);
             }
             $requiredFunds = $schedule->entitlements()->sum('amount');
             $enrolledOnly = $this->eligibility->rulesFor($schedule->program, $schedule->rule_snapshot)['enrolled_only'] ?? false;
-            if (round((float) $requiredFunds, 2) > (float) $schedule->available_funds) {
-                throw ValidationException::withMessages(['publish' => $requiresReview
-                    ? 'Available funds cannot cover this list. Exclude recipients to keep their benefits pending.'
-                    : 'Available funds cannot cover this list. Increase the available funds or schedule a smaller group of barangays.']);
-            }
             $schedule->entitlements()->with(['seniorCitizen' => fn ($query) => $query->orderBy('id')->lockForUpdate(), 'seniorCitizen.activeAssignments', 'seniorCitizen.barangay'])->lockForUpdate()->chunkById(200, function ($entries) use ($schedule, $enrolledOnly): void {
                 foreach ($entries as $entry) {
                     $senior = $entry->seniorCitizen;
@@ -199,25 +194,24 @@ class BenefitScheduling
         });
     }
 
-    public function fund(BenefitSchedule $schedule, ?string $amount, string $funds): void
+    public function fund(BenefitSchedule $schedule, ?string $amount): void
     {
         Gate::authorize('manage', BenefitSchedule::class);
-        validator(['amount' => $amount, 'funds' => $funds], [
+        validator(['amount' => $amount], [
             'amount' => ['nullable', 'numeric', 'min:0.01', 'max:9999999999.99'],
-            'funds' => ['required', 'numeric', 'min:0', 'max:999999999999.99'],
         ])->validate();
-        DB::transaction(function () use ($schedule, $amount, $funds): void {
+        DB::transaction(function () use ($schedule, $amount): void {
             $schedule = BenefitSchedule::query()->lockForUpdate()->findOrFail($schedule->id);
-            abort_unless($schedule->status === 'DRAFT', 409, 'Published funding and amounts are immutable.');
-            $schedule->fill(['amount' => $amount, 'available_funds' => $funds]);
-            if (! $schedule->isDirty(['amount', 'available_funds'])) {
+            abort_unless($schedule->status === 'DRAFT', 409, 'Published payout amounts are immutable.');
+            $schedule->fill(['amount' => $amount]);
+            if (! $schedule->isDirty('amount')) {
                 return;
             }
             $schedule->save();
             if ($amount !== null) {
                 $schedule->entitlements()->whereNull('amount')->update(['amount' => $amount]);
             }
-            BenefitAudit::record('benefit.schedule_funded', $schedule, ['amount' => $amount, 'available_funds' => $funds]);
+            BenefitAudit::record('benefit.schedule_funded', $schedule, ['amount' => $amount]);
         });
     }
 

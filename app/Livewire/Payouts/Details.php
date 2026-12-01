@@ -78,7 +78,7 @@ class Details extends Component
         Gate::authorize('manage', BenefitSchedule::class);
         $entry = $this->record();
         if (! $entry instanceof BenefitEntitlement || ! $this->canClaim($entry)) {
-            $this->showError('Start the funded payout before recording a claim.');
+            $this->showError('Start the payout before recording a claim.');
 
             return;
         }
@@ -191,7 +191,6 @@ class Details extends Component
             && $entry->schedule->canProcess()
             && $entry->program->status === 'ACTIVE'
             && $entry->payments->whereNull('reversed_at')->isEmpty()
-            && round((float) $entry->schedule->entitlements()->sum('amount'), 2) <= (float) $entry->schedule->available_funds
             && $eligibility->reason($entry->seniorCitizen, $entry->rule_snapshot, isset($entry->rule_snapshot['claim_window_months']) ? now()->startOfDay() : $entry->eligibility_on, $entry->milestone_age) === null
             && $eligibility->mergedDecemberReason($entry->schedule, $entry->seniorCitizen, $entry) === null
             && (! in_array($entry->program->benefit_code, Program::DECEMBER_PROGRAMS, true)
