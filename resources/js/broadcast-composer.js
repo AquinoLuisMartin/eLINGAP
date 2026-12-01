@@ -26,14 +26,17 @@ export default function broadcastComposer({ eligible = 0, excluded = 0, barangay
         selectedTemplate: '',
 
         programTemplates() {
-            return this.availableTemplates().filter(template => {
-                const seed = this.seedTemplates.find(saved => saved.id === template.id);
-                return !this.program || String(template.programId ?? seed?.programId ?? '') === String(this.program);
-            });
+            return this.availableTemplates().filter(template => !this.program || this.templateProgram(template) === String(this.program));
+        },
+
+        templateProgram(template) {
+            const seed = this.seedTemplates.find(saved => saved.id === template.id);
+            return String(template.programId ?? seed?.programId ?? '');
         },
 
         matchProgramTemplate() {
-            const template = this.program ? this.programTemplates()[0] : null;
+            const matching = this.program ? this.programTemplates() : [];
+            const template = matching.find(template => template.id === this.selectedTemplate) ?? matching[0];
             this.selectedTemplate = template?.id ?? '';
             this.broadcastBody = template?.body ?? '';
             if (this.$refs.confirmed) this.$refs.confirmed.checked = false;
@@ -74,7 +77,11 @@ export default function broadcastComposer({ eligible = 0, excluded = 0, barangay
             const template = this.programTemplates().find(template => template.id === id);
             if (!template) return;
 
+            this.selectedTemplate = template.id;
             this.broadcastBody = template.body;
+            const program = this.templateProgram(template);
+            if (program) this.program = program;
+            if (this.$refs.confirmed) this.$refs.confirmed.checked = false;
             this.syncMessage();
         },
 

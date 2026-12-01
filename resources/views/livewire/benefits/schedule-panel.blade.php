@@ -21,31 +21,50 @@
     @if ($smsOnly)
         @can('manage', \App\Models\BenefitSchedule::class)
             @if ($schedule->isPublished())
-                <div class="mt-5 grid gap-4 md:grid-cols-2">
-                    <div class="field-label"><label data-select-label>Audience</label><x-select label="Audience" wire:model="smsBarangay"><option value="">Entire scheduled batch</option>@foreach ($barangays as $barangay)<option wire:key="sms-barangay-{{ $barangay->id }}" value="{{ $barangay->id }}">{{ $barangay->name }}</option>@endforeach</x-select></div>
-                    <label class="field-label">SMS announcement<textarea wire:model="message" rows="10" maxlength="1600"></textarea><span class="field-helper">[PERIOD] and [AMOUNT] come from each recipient's entitlement.</span></label>
-                    <div><button type="button" class="secondary-button" wire:click="previewSms" wire:loading.attr="disabled">Preview message and audience</button></div>
-                    @if ($preview)
-                        <div class="rounded-lg border border-[var(--line)] p-4">
-                            <p class="text-sm">{{ $preview['eligible'] }} recipients / {{ $preview['excluded'] }} excluded ({{ $preview['already_notified'] ?? 0 }} Already Notified)</p>
-                            <pre class="mt-3 whitespace-pre-wrap font-sans text-sm">{{ $preview['example'] ?: 'No recipients are eligible for a new payout SMS.' }}</pre>
+                <div class="mt-6 grid items-start gap-5 border-t border-[var(--line)] pt-5 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+                    <div class="grid gap-3">
+                        <label class="field-label" for="payout-sms-message">SMS announcement</label>
+                        <textarea id="payout-sms-message" wire:model="message" rows="8" maxlength="1600" aria-describedby="payout-sms-message-help" class="w-full resize-y rounded-lg border border-[var(--line)] bg-[var(--paper)] p-3 text-sm leading-6 text-[var(--ink)]"></textarea>
+                        <p id="payout-sms-message-help" class="text-sm text-[var(--muted)]"><code>[PERIOD]</code> and <code>[AMOUNT]</code> come from each recipient's entitlement.</p>
+                        <div class="flex flex-wrap items-center gap-3">
+                            <button type="button" class="secondary-button" wire:click="previewSms" wire:loading.attr="disabled">Preview message</button>
+                            <span wire:loading wire:target="previewSms" class="text-sm text-[var(--muted)]" role="status">Preparing preview...</span>
                         </div>
-                        @if ($preview['eligible'] > 0)
-                            <label class="text-sm"><input type="checkbox" wire:model="smsApproved"> I reviewed this message and audience.</label>
-                            <div><button type="button" class="primary-button" wire:click="sendSms" wire:loading.attr="disabled">Queue payout SMS</button></div>
+                    </div>
+                    <section class="grid gap-4 rounded-lg border border-[var(--line)] bg-[var(--paper)] p-4" aria-labelledby="payout-sms-preview-title">
+                        <h4 id="payout-sms-preview-title" class="font-semibold">Message preview</h4>
+                        @if ($preview)
+                            <dl class="grid grid-cols-2 gap-3 text-sm">
+                                <div><dt class="text-[var(--muted)]">Eligible for this program</dt><dd class="font-semibold tabular-nums">{{ number_format($preview['program_eligible'] ?? $preview['eligible']) }}</dd></div>
+                                <div><dt class="text-[var(--muted)]">Ready to receive SMS</dt><dd class="font-semibold tabular-nums">{{ number_format($preview['eligible']) }}</dd></div>
+                                <div><dt class="text-[var(--muted)]">No valid mobile number</dt><dd class="font-semibold tabular-nums">{{ number_format($preview['missing_mobile'] ?? 0) }}</dd></div>
+                                <div><dt class="text-[var(--muted)]">Already notified</dt><dd class="font-semibold tabular-nums">{{ number_format($preview['already_notified'] ?? 0) }}</dd></div>
+                            </dl>
+                            <div class="rounded-md border border-[var(--line)] bg-[var(--white)] p-3 text-sm leading-6 wrap-break-word whitespace-pre-wrap">{{ $preview['example'] ?: 'No recipients are eligible for a new payout SMS.' }}</div>
+                            @if ($preview['eligible'] > 0)
+                                <label class="flex items-start gap-2 text-sm"><input type="checkbox" wire:model="smsApproved" class="mt-1"> <span>I reviewed this message and the recipient counts.</span></label>
+                                <div class="flex flex-wrap items-center gap-3">
+                                    <button type="button" class="primary-button" wire:click="sendSms" wire:loading.attr="disabled">Queue payout SMS</button>
+                                    <span wire:loading wire:target="sendSms" class="text-sm text-[var(--muted)]" role="status">Queueing messages...</span>
+                                </div>
+                            @endif
+                        @else
+                            <p class="text-sm text-[var(--muted)]">Preview the message to see how it will appear and how many recipients can receive it.</p>
                         @endif
-                    @endif
+                    </section>
                 </div>
-                <x-staff.table id="payout-sms-recipients" label="Payout SMS recipients" class="mt-4 scroll-mt-6">
-                    <table><thead><tr><th scope="col">Senior / ID</th><th scope="col">Original period</th><th scope="col">SMS status</th></tr></thead><tbody>
+                <h4 id="payout-sms-recipients" class="mt-6 scroll-mt-6 border-t border-[var(--line)] pt-5 font-semibold">Batch recipients</h4>
+                <x-staff.table label="Payout SMS recipients" class="mt-3">
+                    <table><thead><tr><th scope="col">Senior / ID</th><th scope="col">Barangay</th><th scope="col">Original period</th><th scope="col">SMS status</th></tr></thead><tbody>
                         @forelse ($entries as $entry)
                             <tr wire:key="sms-recipient-{{ $entry->id }}">
                                 <td>{{ $entry->seniorCitizen->full_name }}<p class="text-xs text-slate-500">{{ $entry->seniorCitizen->osca_id_number }}</p></td>
+                                <td>{{ $entry->seniorCitizen->barangay->name }}</td>
                                 <td>{{ $entry->period_key }}</td>
                                 <td>{{ $entry->already_notified ? 'Already Notified' : 'Not notified' }}</td>
                             </tr>
                         @empty
-                            <tr><td colspan="3">No recipients are assigned to this schedule.</td></tr>
+                            <tr><td colspan="4">No recipients are assigned to this schedule.</td></tr>
                         @endforelse
                     </tbody></table>
                 </x-staff.table>

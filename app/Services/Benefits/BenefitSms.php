@@ -69,19 +69,28 @@ class BenefitSms
         hash_update($context, json_encode([$schedule->id, $schedule->updated_at, $message, $barangay]));
         $eligible = 0;
         $excluded = 0;
+        $programEligible = 0;
+        $missingMobile = 0;
         $alreadyNotified = 0;
         $example = '';
         $messages = [];
         $this->entries($schedule, $barangay)->withExists('activePayoutNotifications as already_notified')
-            ->withMax('payoutNotifications as last_payout_message_id', 'id')->chunkById(200, function ($entries) use (&$eligible, &$excluded, &$alreadyNotified, &$example, &$messages, $context, $message, $prepareMessages): void {
+            ->withMax('payoutNotifications as last_payout_message_id', 'id')->chunkById(200, function ($entries) use (&$eligible, &$excluded, &$programEligible, &$missingMobile, &$alreadyNotified, &$example, &$messages, $context, $message, $prepareMessages): void {
                 foreach ($entries as $entry) {
+                    if (! $this->eligible($entry)) {
+                        $excluded++;
+
+                        continue;
+                    }
+                    $programEligible++;
                     if ($entry->already_notified) {
                         $alreadyNotified++;
                         $excluded++;
 
                         continue;
                     }
-                    if (! $this->eligible($entry) || ! ($number = $entry->seniorCitizen->smsContact())) {
+                    if (! ($number = $entry->seniorCitizen->smsContact())) {
+                        $missingMobile++;
                         $excluded++;
 
                         continue;
@@ -99,6 +108,7 @@ class BenefitSms
             });
 
         return ['preview' => ['hash' => hash_final($context), 'eligible' => $eligible, 'excluded' => $excluded,
+            'program_eligible' => $programEligible, 'missing_mobile' => $missingMobile,
             'already_notified' => $alreadyNotified, 'example' => $example], 'messages' => $messages];
     }
 

@@ -10,11 +10,14 @@ export function readTemplates(key) {
         const saved = JSON.parse(window.localStorage.getItem(key) || '{}');
         return Object.fromEntries(Object.entries(saved).filter(([id, template]) => validTemplate(template) && id === template.id)
             .map(([id, template]) => {
-                const retiredTitle = /^LGU Age (90|100) Cash Gift$/i.exec(template.title.trim());
-                if (!retiredTitle) return [id, template];
+                const oldTitle = template.title.trim();
+                const tier = /^Annual December Senior Assistance$/i.test(oldTitle)
+                    ? '60–89'
+                    : /^LGU Age (90|100) Cash Gift$/i.exec(oldTitle)?.[1];
+                if (!tier) return [id, template];
 
-                const title = `December Assistance Program (${retiredTitle[1]})`;
-                return [id, { ...template, title, body: template.body.replaceAll(retiredTitle[0], title) }];
+                const title = `December Assistance Program (${tier})`;
+                return [id, { ...template, title, body: template.body.replaceAll(oldTitle, title) }];
             }));
     } catch {
         return {};

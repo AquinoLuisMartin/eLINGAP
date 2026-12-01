@@ -43,6 +43,23 @@ class SmsBlastController extends Controller
         Gate::authorize('create', SmsMessage::class);
 
         $filters = $request->validate(['barangay_id' => ['nullable', 'integer', 'exists:barangays,id'], 'program_id' => ['nullable', 'integer', 'exists:programs,id'], 'benefit_schedule_id' => ['nullable', 'integer', 'exists:benefit_schedules,id']]);
+        $page = [];
+        if (! $request->expectsJson()) {
+            $payoutSchedules = BenefitSchedule::query()->with('program:id,name')->whereIn('status', ['DRAFT', 'APPROVED'])->orderByDesc('scheduled_at')->get();
+            $selectedPayout = null;
+            if ($filters['benefit_schedule_id'] ?? null) {
+                Gate::authorize('manage', BenefitSchedule::class);
+                $selectedPayout = $payoutSchedules->firstWhere('id', (int) $filters['benefit_schedule_id']);
+                abort_unless($selectedPayout, 404, 'This payout schedule is no longer available for messaging.');
+            }
+
+            $showGeneral = ! $selectedPayout && ($payoutSchedules->isEmpty() || $request->boolean('general') || Gate::denies('manage', BenefitSchedule::class));
+            $page = compact('payoutSchedules', 'selectedPayout', 'showGeneral');
+            if (! $showGeneral) {
+                return view('sms.blasts.create', $page);
+            }
+        }
+
         $programId = isset($filters['program_id']) ? (int) $filters['program_id'] : null;
         $eligible = 0;
         $total = $this->audience($filters['barangay_id'] ?? null, $programId)->count();
@@ -58,17 +75,7 @@ class SmsBlastController extends Controller
             return response()->json(['eligible' => $eligible, 'excluded' => $total - $eligible]);
         }
 
-        $payoutSchedules = BenefitSchedule::query()->with('program:id,name')->whereIn('status', ['DRAFT', 'APPROVED'])->orderByDesc('scheduled_at')->get();
-        $selectedPayout = null;
-        if ($filters['benefit_schedule_id'] ?? null) {
-            Gate::authorize('manage', BenefitSchedule::class);
-            $selectedPayout = $payoutSchedules->firstWhere('id', (int) $filters['benefit_schedule_id']);
-            abort_unless($selectedPayout, 404, 'This payout schedule is no longer available for messaging.');
-        }
-
-        return view('sms.blasts.create', [
-            'payoutSchedules' => $payoutSchedules,
-            'selectedPayout' => $selectedPayout,
+        return view('sms.blasts.create', $page + [
             'programs' => Program::query()->orderBy('name')->get(['id', 'name']),
             'barangays' => Barangay::query()->where('is_active', true)->orderBy('name')->get(),
             'templates' => SmsTemplate::query()->whereNull('superseded_by_id')->where('is_active', true)

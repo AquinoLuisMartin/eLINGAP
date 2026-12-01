@@ -723,16 +723,19 @@ class BenefitWorkflowTest extends TestCase
     {
         Queue::fake();
         $senior = $this->senior(['contact_number' => null, 'representative_contact' => '+639171234567']);
+        $this->senior(['barangay_id' => $senior->barangay_id, 'contact_number' => null]);
         $this->senior();
         $schedule = $this->schedule('december-assistance', ['barangay_ids' => [$senior->barangay_id]]);
         $this->publishAndStart($schedule);
         $service = app(BenefitSms::class);
         $message = $service->template($schedule);
         $preview = $service->preview($schedule->fresh(), $message, $senior->barangay_id);
+        $this->assertSame(2, $preview['program_eligible']);
+        $this->assertSame(1, $preview['missing_mobile']);
         $this->assertSame(1, $preview['eligible']);
         $this->assertStringContainsString('PHP 500.00', $preview['example']);
         $blast = $service->send($schedule, $message, $senior->barangay_id, $preview['hash']);
-        $this->assertDatabaseHas('sms_messages', ['sms_blast_id' => $blast->id, 'recipient_number' => '+639171234567', 'benefit_entitlement_id' => $schedule->entitlements()->sole()->id]);
+        $this->assertDatabaseHas('sms_messages', ['sms_blast_id' => $blast->id, 'recipient_number' => '+639171234567', 'benefit_entitlement_id' => $schedule->entitlements()->where('senior_citizen_id', $senior->id)->sole()->id]);
         $this->expectException(ValidationException::class);
         $service->send($schedule, $message, $senior->barangay_id, $preview['hash']);
     }
@@ -1523,9 +1526,13 @@ class BenefitWorkflowTest extends TestCase
     public function test_messaging_uses_the_selected_payout_details_and_approved_batch_for_delivery(): void
     {
         Queue::fake();
-        $this->senior();
-        $schedule = $this->schedule(attributes: ['scheduled_at' => '2026-12-10 09:00', 'ends_at' => '2026-12-10 15:30', 'location' => 'Preview payout venue']);
+        $senior = $this->senior();
+        $outside = $this->senior();
+        $schedule = $this->schedule(attributes: ['scheduled_at' => '2026-12-10 09:00', 'ends_at' => '2026-12-10 15:30', 'location' => 'Preview payout venue', 'barangay_ids' => [$senior->barangay_id]]);
         $this->publishAndStart($schedule);
+        $this->get(route('sms.blasts.create'))->assertOk()->assertSee('Select a scheduled payout')->assertDontSee('Target barangay');
+        $this->get(route('sms.blasts.create', ['general' => 1]))->assertOk()->assertSee('Target barangay');
+        $this->get(route('sms.blasts.create', ['benefit_schedule_id' => $schedule->id]))->assertOk()->assertDontSee('Target barangay');
         $component = Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id, 'smsOnly' => true])
             ->assertSee('Preview payout venue')->assertDontSee('Schedule recipients')
             ->assertSet('message', app(BenefitSms::class)->template($schedule))
@@ -1538,6 +1545,7 @@ class BenefitWorkflowTest extends TestCase
         $this->assertStringContainsString('Location: Preview payout venue', $message->message);
         $this->assertStringNotContainsString('[AMOUNT]', $message->message);
         $this->assertSame($schedule->id, $message->blast->benefit_schedule_id);
+        $this->assertNotSame($outside->id, $message->senior_citizen_id);
         $this->assertSame($schedule->entitlements()->sole()->id, $message->benefit_entitlement_id);
     }
 

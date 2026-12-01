@@ -7,22 +7,25 @@
     </x-staff.page-header>
     @can('manage', \App\Models\BenefitSchedule::class)
         <form method="GET" action="{{ route('sms.blasts.create') }}" class="panel mb-5 flex flex-wrap items-end gap-4">
-            <div class="ui-field min-w-0 flex-1">
+            <div class="ui-field min-w-0 basis-full sm:flex-1">
                 <label for="messaging-payout">Scheduled payout</label>
                 <x-select id="messaging-payout" label="Scheduled payout" name="benefit_schedule_id">
-                    <option value="">General broadcast</option>
+                    <option value="">Select a scheduled payout</option>
                     @foreach ($payoutSchedules as $payout)
-                        <option value="{{ $payout->id }}" @selected($selectedPayout?->id === $payout->id)>{{ $payout->program->name }} / {{ $payout->reference_number }} / {{ $payout->payoutWindow() }} / {{ $payout->location }} / {{ $payout->workflowLabel() }}</option>
+                        <option value="{{ $payout->id }}" @selected($selectedPayout?->id === $payout->id)>{{ $payout->program->name }} · {{ $payout->scheduled_at->format('M j, Y g:i A') }} · {{ $payout->location }} · {{ $payout->workflowLabel() }} · {{ $payout->reference_number }}</option>
                     @endforeach
                 </x-select>
 
             </div>
             <button type="submit" class="primary-button">Open message</button>
+            @if ($payoutSchedules->isNotEmpty() && ! request()->boolean('general') && ! $selectedPayout)
+                <a href="{{ route('sms.blasts.create', ['general' => 1]) }}" class="secondary-button">General broadcast</a>
+            @endif
         </form>
     @endcan
     @if ($selectedPayout)
         <livewire:benefits.schedule-panel :schedule-id="$selectedPayout->id" :sms-only="true" :key="'payout-sms-'.$selectedPayout->id" />
-    @else
+    @elseif ($showGeneral)
     @php($templateData = $templates->map(fn ($template) => ['id' => (string) $template->id, 'title' => $template->name, 'body' => $template->body, 'active' => (bool) $template->is_active, 'programId' => $template->program_id ?? $programs->first(fn ($program) => $template->name === $program->name || str_starts_with($template->name, \Illuminate\Support\Str::limit($program->name, 85).' - '))?->id])->values())
     <div x-data="broadcastComposer({ eligible: @js($eligible), excluded: @js($excluded), barangay: @js((string) request('barangay_id', '')), program: @js((string) request('program_id', '')), audienceUrl: @js(route('sms.blasts.create')), key: @js('elingap-sms-templates-'.auth()->id()) })"
         data-templates="{{ json_encode($templateData, JSON_THROW_ON_ERROR) }}" data-retired-templates="{{ json_encode($retiredTemplates, JSON_THROW_ON_ERROR) }}"

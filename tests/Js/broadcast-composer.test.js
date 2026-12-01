@@ -136,3 +136,36 @@ test('audience counts use the server and keep the current selection when respons
     await state.refreshAudience();
     assert.equal(state.audiencePreview, false);
 });
+
+test('choosing a linked template refreshes the audience and preserves the selected message and barangay', async context => {
+    const originalWindow = globalThis.window;
+    globalThis.window = { location: { origin: 'https://preview.test' } };
+    context.after(() => { globalThis.window = originalWindow; });
+    const fetch = context.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({ eligible: 3, excluded: 2 }) }));
+    const { state } = composer({ barangay: '4', audienceUrl: '/messaging' });
+    const watchers = {};
+    state.$watch = (name, callback) => { watchers[name] = callback; };
+    state.$el = { dataset: { templates: JSON.stringify([
+        { id: '1', body: 'Default message', active: true, programId: 10 },
+        { id: '2', body: 'Selected reminder', active: true, programId: 10 },
+    ]) } };
+    state.$refs.confirmed = { checked: true };
+    state.init();
+    const refreshAudience = state.refreshAudience.bind(state);
+    let refresh;
+    state.refreshAudience = () => { refresh = refreshAudience(); };
+
+    state.chooseTemplate('2');
+    assert.equal(state.audiencePreview, true);
+    watchers.program();
+    await refresh;
+
+    assert.equal(state.selectedTemplate, '2');
+    assert.equal(state.broadcastBody, 'Selected reminder');
+    assert.equal(state.$refs.confirmed.checked, false);
+    assert.equal(state.eligibleRecipients, 3);
+    assert.equal(state.excludedRecipients, 2);
+    const query = new URL(fetch.mock.calls[0].arguments[0]).searchParams;
+    assert.equal(query.get('program_id'), '10');
+    assert.equal(query.get('barangay_id'), '4');
+});

@@ -11,6 +11,7 @@ use App\Models\SmsMessage;
 use App\Models\SmsTemplate;
 use App\Models\User;
 use Database\Seeders\BenefitProgramSeeder;
+use Database\Seeders\DecemberSmsTemplateSeeder;
 use Database\Seeders\ProgramSmsTemplateSeeder;
 use Database\Seeders\SampleSmsBroadcastSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -22,6 +23,32 @@ use Tests\TestCase;
 class SmsDemoDataTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_december_template_update_renames_the_legacy_template_and_creates_the_other_tiers(): void
+    {
+        $this->seed(BenefitProgramSeeder::class);
+        $existingTemplates = SmsTemplate::count();
+        $legacy = SmsTemplate::create([
+            'name' => 'Annual December Senior Assistance',
+            'body' => "OSCA | Annual December Senior Assistance\nPamamahagi ng taunang tulong pinansyal sa mga nakumpirmang benepisyaryo ngayong Disyembre.\nPetsa: [Petsa]",
+            'is_active' => true,
+        ]);
+
+        $this->seed(DecemberSmsTemplateSeeder::class);
+        $this->seed(DecemberSmsTemplateSeeder::class);
+
+        $this->assertDatabaseCount('sms_templates', $existingTemplates + 3);
+        $response = $this->actingAs(User::factory()->create())->get(route('sms.blasts.create'))->assertOk();
+        $templates = $response->viewData('templates');
+        foreach (['december-assistance' => '60–89', 'december-assistance-90' => '90', 'december-assistance-100' => '100'] as $code => $tier) {
+            $program = Program::where('benefit_code', $code)->sole();
+            $template = $templates->where('program_id', $program->id)->sole();
+            $this->assertSame("December Assistance Program ({$tier})", $template->name);
+            $this->assertStringContainsString("{$tier} taong gulang", $template->body);
+        }
+        $this->assertSame('December Assistance Program (60–89)', $legacy->fresh()->name);
+        $response->assertDontSee('Annual December Senior Assistance');
+    }
 
     public function test_program_templates_are_visible_and_rerunning_preserves_saved_text(): void
     {

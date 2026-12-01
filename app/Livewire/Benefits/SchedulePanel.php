@@ -2,7 +2,6 @@
 
 namespace App\Livewire\Benefits;
 
-use App\Models\Barangay;
 use App\Models\BenefitEntitlement;
 use App\Models\BenefitSchedule;
 use App\Models\BenefitScheduleRecipient;
@@ -47,8 +46,6 @@ class SchedulePanel extends Component
     public bool $authorizationChecked = false;
 
     public string $message = '';
-
-    public string $smsBarangay = '';
 
     public bool $smsApproved = false;
 
@@ -169,16 +166,16 @@ class SchedulePanel extends Component
 
     public function previewSms(BenefitSms $service): void
     {
-        $this->validate(['message' => ['required', 'string', 'max:1600'], 'smsBarangay' => ['nullable', 'integer', 'exists:barangays,id']]);
-        $this->preview = $service->preview($this->schedule(), $this->message, $this->smsBarangay ? (int) $this->smsBarangay : null);
+        $this->validate(['message' => ['required', 'string', 'max:1600']]);
+        $this->preview = $service->preview($this->schedule(), $this->message, null);
         $this->smsApproved = false;
     }
 
     public function sendSms(BenefitSms $service): void
     {
-        $this->validate(['smsApproved' => ['accepted'], 'message' => ['required', 'string', 'max:1600'], 'smsBarangay' => ['nullable', 'integer', 'exists:barangays,id']]);
+        $this->validate(['smsApproved' => ['accepted'], 'message' => ['required', 'string', 'max:1600']]);
         abort_unless(isset($this->preview['hash']), 422, 'Preview the message first.');
-        $blast = $service->send($this->schedule(), $this->message, $this->smsBarangay ? (int) $this->smsBarangay : null, $this->preview['hash']);
+        $blast = $service->send($this->schedule(), $this->message, null, $this->preview['hash']);
         $this->reset('preview', 'smsApproved');
         $this->notice = $blast->recipient_count.' payout SMS messages queued. Failed sends remain available for staff retry.';
     }
@@ -203,7 +200,6 @@ class SchedulePanel extends Component
             'entries' => $entries,
             'recipientTotal' => $entries->total(),
             'requiredFunds' => $schedule->entitlements()->sum('amount'),
-            'barangays' => Barangay::query()->when($schedule->barangay_ids, fn ($query) => $query->whereIn('id', $schedule->barangay_ids))->orderBy('name')->get(['id', 'name']),
             'rescheduleTargets' => $schedule->status === 'CLOSED' && Gate::allows('manage', BenefitSchedule::class)
                 ? BenefitSchedule::query()->where('program_id', $schedule->program_id)->where('status', 'DRAFT')->whereNull('preparation_token')
                     ->whereNull('preparation_failed_at')->orderBy('scheduled_at')->get(['id', 'reference_number', 'scheduled_at', 'ends_at'])
