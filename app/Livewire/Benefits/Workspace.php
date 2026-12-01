@@ -160,7 +160,7 @@ class Workspace extends Component
                 }
             }
 
-            $reserved = $this->reservedBarangays($program->id, $data['period_key']);
+            $reserved = $this->reservedBarangays($program, $data['period_key']);
             if (array_intersect($data['barangay_ids'], array_keys($reserved))) {
                 throw ValidationException::withMessages(['form.barangay_ids' => 'A selected barangay is already assigned to another batch for this program and period. Choose the remaining barangays.']);
             }
@@ -186,11 +186,13 @@ class Workspace extends Component
         $this->selectedSchedule = $id;
     }
 
-    private function reservedBarangays(int $programId, string $period): array
+    private function reservedBarangays(Program $program, string $period): array
     {
-        $schedules = BenefitSchedule::query()->where('program_id', $programId)->where('period_key', $period)
+        $isDecemberTier = in_array($program->benefit_code, Program::DECEMBER_PROGRAMS, true);
+        $schedules = BenefitSchedule::query()->where('program_id', $program->id)->where('period_key', $period)
             ->where(fn ($query) => $query->whereIn('status', ['DRAFT', 'APPROVED'])
-                ->orWhere(fn ($query) => $query->where('status', 'CLOSED')->whereNull('published_at')))
+                ->when(! $isDecemberTier, fn ($query) => $query
+                    ->orWhere(fn ($query) => $query->where('status', 'CLOSED')->whereNull('published_at'))))
             ->when($period === 'MILESTONES', fn ($query) => $query->whereYear('eligibility_on', (int) substr($this->form['eligibility_on'], 0, 4)))
             ->orderBy('id')->get(['barangay_ids', 'batch_name', 'reference_number']);
         $reserved = [];
@@ -214,7 +216,7 @@ class Workspace extends Component
             'programs' => $programs,
             'selectedProgram' => $selected,
             'selectedCadence' => $selected ? $eligibility->rulesFor($selected)['cadence'] : null,
-            'reservedBarangays' => is_numeric($this->form['program_id']) ? $this->reservedBarangays((int) $this->form['program_id'], $this->form['period_key']) : [],
+            'reservedBarangays' => $selected ? $this->reservedBarangays($selected, $this->form['period_key']) : [],
             'barangays' => Barangay::query()->where('is_active', true)->orderBy('name')->get(['id', 'name']),
             'schedules' => $this->payoutMode ? null : BenefitSchedule::query()->with('program:id,name,government_level')->withCount('entitlements')->latest('id')->paginate(10, pageName: 'schedulesPage'),
         ]);

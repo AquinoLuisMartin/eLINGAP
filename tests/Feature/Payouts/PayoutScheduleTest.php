@@ -119,19 +119,17 @@ class PayoutScheduleTest extends TestCase
         $this->get(route('payout-schedules.create', ['program_id' => $program->id]))->assertServerError();
     }
 
-    #[TestWith(['december-assistance', '2026'])]
-    #[TestWith(['national-milestones', 'MILESTONES'])]
-    public function test_imported_batches_keep_their_barangay_assignments_when_opening_a_new_schedule(string $code, string $period): void
+    public function test_imported_milestone_batches_keep_their_barangay_assignments_when_opening_a_new_schedule(): void
     {
         $this->travelTo(now()->setDate(2026, 11, 24)->setTime(12, 0));
         $this->actingAs(User::factory()->create());
         $this->seed(BenefitProgramSeeder::class);
-        $program = Program::where('benefit_code', $code)->sole();
+        $program = Program::where('benefit_code', 'national-milestones')->sole();
         $barangay = Barangay::create(['name' => 'Synthetic barangay', 'code' => 'SYN']);
         Barangay::create(['name' => 'Synthetic unassigned barangay', 'code' => 'SYN2']);
         $schedule = $this->schedule($program);
         $schedule->update([
-            'period_key' => $period,
+            'period_key' => 'MILESTONES',
             'barangay_ids' => json_encode([$barangay->id], JSON_THROW_ON_ERROR),
             'status' => 'CLOSED',
         ]);
@@ -140,6 +138,30 @@ class PayoutScheduleTest extends TestCase
 
         $response->assertOk();
         $this->assertSame(1, substr_count($response->getContent(), 'Assigned to '.$schedule->reference_number));
+    }
+
+    #[TestWith(['december-assistance'])]
+    #[TestWith(['december-assistance-90'])]
+    #[TestWith(['december-assistance-100'])]
+    public function test_closed_december_batches_release_barangays_for_new_schedules(string $code): void
+    {
+        $this->travelTo(now()->setDate(2026, 11, 24)->setTime(12, 0));
+        $this->actingAs(User::factory()->create());
+        $this->seed(BenefitProgramSeeder::class);
+        $program = Program::where('benefit_code', $code)->sole();
+        $barangay = Barangay::create(['name' => 'Synthetic barangay', 'code' => 'SYN']);
+        $schedule = $this->schedule($program);
+        $schedule->update(['status' => 'CLOSED', 'batch_name' => 'Annual December Senior Assistance']);
+
+        $this->get(route('payout-schedules.create', ['program_id' => $program->id]))
+            ->assertOk()->assertDontSee('Assigned to Annual December Senior Assistance');
+
+        Livewire::test(Workspace::class, ['initialProgramId' => (string) $program->id, 'payoutMode' => true])
+            ->set('form.location', 'Synthetic venue')->set('form.scheduled_at', '2026-12-10T12:00')
+            ->set('form.ends_at', '2026-12-10T17:00')->set('historicalClaimsChecked', true)
+            ->set('form.barangay_ids', [$barangay->id])->call('createSchedule')->assertHasNoErrors();
+
+        $this->assertSame([$barangay->id], BenefitSchedule::whereKeyNot($schedule->id)->sole()->barangay_ids);
     }
 
     public function test_hidden_eligibility_fields_keep_program_defaults_for_submission(): void

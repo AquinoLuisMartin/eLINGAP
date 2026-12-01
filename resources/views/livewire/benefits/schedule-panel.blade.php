@@ -37,7 +37,7 @@
                         @endif
                     @endif
                 </div>
-                <x-staff.table label="Payout SMS recipients" class="mt-4">
+                <x-staff.table id="payout-sms-recipients" label="Payout SMS recipients" class="mt-4 scroll-mt-6">
                     <table><thead><tr><th scope="col">Senior / ID</th><th scope="col">Original period</th><th scope="col">SMS status</th></tr></thead><tbody>
                         @forelse ($entries as $entry)
                             <tr wire:key="sms-recipient-{{ $entry->id }}">
@@ -50,7 +50,9 @@
                         @endforelse
                     </tbody></table>
                 </x-staff.table>
-                {{ $entries->links() }}
+                @if ($entries->hasPages())
+                    {{ $entries->onEachSide(1)->links('components.pagination.livewire', ['label' => 'Payout SMS recipients pagination', 'scrollTarget' => 'payout-sms-recipients']) }}
+                @endif
             @else
                 <p class="mt-4 text-sm">Publish the payout schedule before sending SMS.</p>
                 <a class="secondary-button mt-4" href="{{ route('payout-schedules.manage', $schedule) }}">Review payout schedule</a>
@@ -102,7 +104,7 @@
         @endcan
         <p wire:loading class="my-3 text-sm" role="status">Updating schedule...</p>
         @php($showRecipientActions = $schedule->status !== 'DRAFT' || $requiresRecipientReview)
-        <x-staff.table label="Schedule recipients" class="mt-4">
+        <x-staff.table id="schedule-recipients" label="Schedule recipients" class="mt-4 scroll-mt-6">
             <table><thead><tr><th scope="col">Senior / ID</th><th scope="col">Barangay</th><th scope="col">Original period</th><th scope="col">Amount</th><th scope="col">Status</th>@if ($showRecipientActions)<th scope="col">Action</th>@endif</tr></thead><tbody>
                 @forelse ($entries as $entry)
                     <tr wire:key="schedule-entry-{{ $entry->id }}">
@@ -138,7 +140,9 @@
                 @endforelse
             </tbody></table>
         </x-staff.table>
-        {{ $entries->links() }}
+        @if ($entries->hasPages())
+            {{ $entries->onEachSide(1)->links('components.pagination.livewire', ['label' => 'Schedule recipients pagination', 'scrollTarget' => 'schedule-recipients']) }}
+        @endif
         <livewire:payouts.details />
     @endif
 </x-benefit-panel>
