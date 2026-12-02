@@ -89,6 +89,11 @@ class SeniorRegistrationInput
         ];
     }
 
+    public static function birthDateRules(): array
+    {
+        return ['bail', 'required', 'date_format:Y-m-d', 'after_or_equal:1000-01-01', 'before_or_equal:'.today()->subYears(60)->toDateString()];
+    }
+
     public static function rules(array $input, bool $requireAuthorizationFile = true, bool $requireIdentityDocuments = false): array
     {
         $extensions = implode(',', self::IDENTITY_DOCUMENT_EXTENSIONS);
@@ -98,7 +103,7 @@ class SeniorRegistrationInput
             ...self::requirementsRules($input),
             'barangay_id' => ['required', 'integer', Rule::exists('barangays', 'id')->where('is_active', true)],
             ...self::nameRules(),
-            'birth_date' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.today()->subYears(60)->toDateString()],
+            'birth_date' => self::birthDateRules(),
             'sex' => ['required', 'string', 'in:MALE,FEMALE'], 'civil_status' => ['nullable', 'string', 'in:SINGLE,MARRIED,WIDOWED'],
             'address' => ['required', 'string', 'max:1000'],
             'osca_id_number' => ['missing'],
@@ -167,6 +172,7 @@ class SeniorRegistrationInput
             'birth_certificate_file.required' => 'Upload the birth certificate or proof of age.',
             'identification_file.required' => 'Upload the government-issued ID.',
             'photo.max' => 'The photo field must not be greater than 2MB.',
+            'birth_date.after_or_equal' => 'Enter the full birth year as shown on the proof of age.',
             'birth_date.before_or_equal' => 'The applicant must be at least 60 years old on the application date.',
             'contact_number.regex' => 'Enter a valid Philippine mobile number: 10 digits starting with 9 after +63.',
             'representative_contact.regex' => 'Enter a valid representative mobile number: 10 digits starting with 9 after +63.',

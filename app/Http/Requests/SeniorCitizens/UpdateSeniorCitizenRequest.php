@@ -26,7 +26,7 @@ class UpdateSeniorCitizenRequest extends FormRequest
         return [
             'barangay_id' => ['required', 'integer', Rule::exists('barangays', 'id')->where('is_active', true)],
             ...SeniorRegistrationInput::nameRules(),
-            'birth_date' => ['required', 'date', 'before_or_equal:'.now()->subYears(60)->toDateString()],
+            'birth_date' => SeniorRegistrationInput::birthDateRules(),
             'sex' => ['required', 'string', 'in:MALE,FEMALE'],
             'civil_status' => ['nullable', 'string', 'in:SINGLE,MARRIED,WIDOWED'],
             'address' => ['required', 'string', 'max:1000'],

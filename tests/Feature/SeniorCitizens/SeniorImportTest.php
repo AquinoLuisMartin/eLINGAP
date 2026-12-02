@@ -115,6 +115,7 @@ class SeniorImportTest extends TestCase
     #[TestWith(['contact_number', '8672348976'])]
     #[TestWith(['birth_date', '01/02/2020'])]
     #[TestWith(['birth_date', '02/30/1950'])]
+    #[TestWith(['birth_date', '08/15/0001'])]
     #[TestWith(['barangay', 'Unknown barangay'])]
     #[TestWith(['civil_status', 'UNLISTED'])]
     #[TestWith(['name_suffix', 'VI'])]
