@@ -28,6 +28,7 @@ class BenefitEligibility
         $defaults = ['cadence' => isset($rules['milestones']) ? 'MILESTONE' : 'ANNUAL', 'enrolled_only' => $program->benefit_code === null];
         if ($program->benefit_code === Program::EXPANDED_CENTENARIANS) {
             $defaults['claim_window_months'] = 12;
+            $rules['milestones'] = array_intersect_key($rules['milestones'] ?? [], array_flip(Program::EXPANDED_CENTENARIAN_AGES));
         }
 
         return array_replace($defaults, $rules, $this->fixedRules($program));
@@ -43,7 +44,7 @@ class BenefitEligibility
             Program::OCTOBER => ['cadence' => 'ANNUAL', 'enrolled_only' => true, 'payout_month' => 10, 'october_conditions' => true],
             Program::TSS => ['cadence' => 'ON_DEMAND', 'enrolled_only' => true, 'office_review' => true, 'document_type' => 'TSS_MEDICAL'],
             Program::LOCAL_PENSION => ['enrolled_only' => false, 'local_resident' => true, 'exclude_national_pension' => true],
-            Program::EXPANDED_CENTENARIANS => ['cadence' => 'MILESTONE', 'enrolled_only' => false],
+            Program::EXPANDED_CENTENARIANS => ['cadence' => 'MILESTONE', 'enrolled_only' => false, 'exact_milestone_age' => true],
             Program::PROVINCIAL_CENTENARIAN => ['cadence' => 'MILESTONE', 'enrolled_only' => false, 'groceries' => true],
             default => [],
         };
@@ -131,6 +132,16 @@ class BenefitEligibility
             $deadline = $monthStart->day(min((int) $day, $monthStart->daysInMonth))->endOfDay();
             if ($senior->verified_at->gt($deadline)) {
                 return 'Verification missed the program cutoff.';
+            }
+        }
+        if (($rules['exact_milestone_age'] ?? false) && ($milestone === null || ! isset($rules['milestones'][$milestone])
+            || (int) $senior->birth_date->diffInYears($on) !== $milestone)) {
+            return 'The senior must currently be at an eligible milestone age.';
+        }
+        if ($rules['exact_milestone_age'] ?? false) {
+            $age = (int) $senior->birth_date->diffInYears($on);
+            if (! isset($rules['milestones'][$age]) || ($milestone !== null && $milestone !== $age)) {
+                return 'The senior is outside the eligible milestone age for this program.';
             }
         }
         if ($milestone !== null) {

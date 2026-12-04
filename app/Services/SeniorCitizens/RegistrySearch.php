@@ -33,7 +33,11 @@ class RegistrySearch
 
     public function data(array $filters, int $page = 1): array
     {
-        $query = SeniorCitizen::query()->with(['barangay:id,name', 'activeAssignments:id,senior_citizen_id,program_id', 'activeAssignments.program:id,name,benefit_code'])
+        $query = SeniorCitizen::query()->with([
+            'barangay:id,name',
+            'activeAssignments' => fn ($assignments) => $assignments->eligibleForRegistry()->select(['id', 'senior_citizen_id', 'program_id']),
+            'activeAssignments.program:id,name,benefit_code',
+        ])
             ->when(filled(trim($filters['search'] ?? '')), fn ($query) => $query->searchable($filters['search'], $filters['search_by'] ?? 'all'))
             ->when($filters['barangay_id'] ?? null, fn ($query, $id) => $query->where('barangay_id', $id))
             ->when($filters['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
@@ -44,19 +48,21 @@ class RegistrySearch
                 $query->where('birth_date', '>', $today->subYearsNoOverflow($maximum + 1))
                     ->where('birth_date', '<=', $today->subYearsNoOverflow($minimum));
             })
-            ->when($filters['program_id'] ?? null, fn ($query, $programId) => $query->onProgramMasterlist((int) $programId))
+            ->when($filters['program_id'] ?? null, fn ($query, $programId) => $query->onProgramMasterlist((int) $programId)
+                ->whereHas('activeAssignments', fn ($assignments) => $assignments->where('program_id', $programId)->eligibleForRegistry()))
             ->when($filters['benefit'] ?? null, function ($query, $benefit) {
                 match ($benefit) {
                     'PENSIONER' => $query->where(fn ($pensions) => $pensions->where('has_national_pension', true)->orWhere('has_local_pension', true)),
                     'NATIONAL_PENSION' => $query->where('has_national_pension', true),
                     'LOCAL_PENSION' => $query->where('has_local_pension', true),
-                    'NONE' => $query->whereDoesntHave('activeAssignments')->where('has_national_pension', false)->where('has_local_pension', false),
+                    'NONE' => $query->whereDoesntHave('activeAssignments', fn ($assignments) => $assignments->eligibleForRegistry())
+                        ->where('has_national_pension', false)->where('has_local_pension', false),
                 };
             });
         $sort = filled($filters['sort'] ?? null) ? $filters['sort'] : 'id';
         $direction = filled($filters['direction'] ?? null) ? $filters['direction'] : ($sort === 'id' ? 'desc' : 'asc');
         if ($sort === 'benefits') {
-            $query->orderBy(Program::query()->select('name')->whereHas('beneficiaries', fn ($assignments) => $assignments->whereColumn('senior_citizen_id', 'senior_citizens.id')->where('status', 'ACTIVE'))->orderBy('name')->limit(1), $direction)
+            $query->orderBy(Program::query()->select('name')->whereHas('beneficiaries', fn ($assignments) => $assignments->whereColumn('senior_citizen_id', 'senior_citizens.id')->where('status', 'ACTIVE')->eligibleForRegistry())->orderBy('name')->limit(1), $direction)
                 ->orderBy('has_national_pension', $direction)->orderBy('has_local_pension', $direction);
         } else {
             $query->orderBy($sort, $direction);

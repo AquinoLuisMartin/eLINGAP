@@ -99,7 +99,11 @@
             </table>
         </x-staff.table>
         @if ($payouts->hasPages())
-            {{ $payouts->onEachSide(1)->links('components.pagination.livewire', ['label' => 'Payout records pagination', 'scrollTarget' => 'payout-results-title']) }}
+            {{ $payouts->links('components.pagination.livewire', [
+                'label' => 'Payout records pagination',
+                'scrollTarget' => 'payout-results-title',
+                'compact' => true,
+            ]) }}
         @endif
     </section>
     <livewire:payouts.details />

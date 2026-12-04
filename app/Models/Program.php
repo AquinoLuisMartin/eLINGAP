@@ -17,6 +17,8 @@ class Program extends Model
 
     public const EXPANDED_CENTENARIANS = 'national-milestones';
 
+    public const EXPANDED_CENTENARIAN_AGES = [80, 85, 90, 95, 100];
+
     public const DECEMBER_PROGRAMS = ['december-assistance', 'december-assistance-90', 'december-assistance-100'];
 
     public const RETIRED_DECEMBER_PROGRAMS = [

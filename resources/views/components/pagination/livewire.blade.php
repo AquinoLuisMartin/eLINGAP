@@ -1,6 +1,7 @@
 @php
     $controlClass = 'inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-[var(--line)] bg-[var(--white)] px-3 text-sm font-medium text-[var(--ink)] transition-colors hover:bg-[var(--paper)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--blue)] disabled:cursor-not-allowed disabled:opacity-40';
     $scrollToResults = 'document.getElementById('.\Illuminate\Support\Js::from($scrollTarget).')?.scrollIntoView({ block: "start" })';
+    $compact = $compact ?? false;
 @endphp
 
 <div class="flex flex-wrap items-center justify-between gap-4 border-t border-[var(--line)] px-5 py-4">
@@ -10,11 +11,12 @@
         of <span class="font-medium tabular-nums text-[var(--ink)]">{{ number_format($paginator->total()) }}</span> results
     </p>
 
-    <nav class="flex flex-wrap items-center gap-1" aria-label="{{ $label }}">
+    <nav @class(['flex flex-wrap items-center', 'gap-2' => $compact, 'gap-1' => ! $compact]) aria-label="{{ $label }}">
         <button type="button" wire:click="previousPage('{{ $paginator->getPageName() }}')" wire:loading.attr="disabled" x-on:click="{{ $scrollToResults }}" @disabled($paginator->onFirstPage()) class="{{ $controlClass }}" aria-label="Previous page">
-            <x-admin.icon name="chevron-left" size="18" />
+            @if ($compact) Previous @else <x-admin.icon name="chevron-left" size="18" /> @endif
         </button>
 
+        @unless ($compact)
         <div class="hidden flex-wrap items-center gap-1 md:flex">
             @foreach ($elements as $element)
                 @if (is_string($element))
@@ -30,11 +32,12 @@
                 @endif
             @endforeach
         </div>
+        @endunless
 
-        <span class="px-2 text-sm tabular-nums text-[var(--muted)] md:hidden">Page {{ $paginator->currentPage() }} of {{ $paginator->lastPage() }}</span>
+        <span @class(['px-2 text-sm tabular-nums text-[var(--muted)]', 'md:hidden' => ! $compact]) @if ($compact) aria-current="page" aria-label="Page {{ $paginator->currentPage() }}" @endif>Page {{ $paginator->currentPage() }} of {{ $paginator->lastPage() }}</span>
 
         <button type="button" wire:click="nextPage('{{ $paginator->getPageName() }}')" wire:loading.attr="disabled" x-on:click="{{ $scrollToResults }}" @disabled(! $paginator->hasMorePages()) class="{{ $controlClass }}" aria-label="Next page">
-            <x-admin.icon name="chevron-right" size="18" />
+            @if ($compact) Next @else <x-admin.icon name="chevron-right" size="18" /> @endif
         </button>
     </nav>
 </div>

@@ -68,7 +68,7 @@ class SeniorCitizenManagementTest extends TestCase
         $senior->update(['birth_date' => '1926-01-01']);
 
         $this->actingAs($this->user('OSCA_STAFF'))->get(route('senior-citizens.index'))
-            ->assertOk()->assertSee('<td class="tabular-nums">100</td>', false)
+            ->assertOk()->assertSee('<td class="text-center tabular-nums">100</td>', false)
             ->assertDontSee('Milestone Reached');
     }
 

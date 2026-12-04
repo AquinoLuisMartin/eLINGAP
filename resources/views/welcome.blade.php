@@ -1,7 +1,11 @@
 @php
     $officeAddress = $officeDetails['office_address'] ?? 'Sta. Maria Municipal Hall, R. Mercado Street (J.C. De Jesus St. / Poblacion area), Sta. Maria, Bulacan';
     $officePhone = $officeDetails['support_phone'] ?? '+63 44 288 2604';
-    $officeHours = $officeDetails['office_hours'] ?? 'Monday to Friday: 8:00 AM – 5:00 PM';
+    $defaultOfficeHours = 'Monday to Thursday: 8:00 AM – 5:00 PM';
+    $officeHours = match ($officeDetails['office_hours'] ?? null) {
+        null, 'Monday to Friday: 8:00 AM – 5:00 PM' => $defaultOfficeHours,
+        default => $officeDetails['office_hours'],
+    };
 @endphp
 <!DOCTYPE html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="scroll-smooth motion-reduce:scroll-auto">
@@ -64,7 +68,10 @@
                                 <img src="{{ asset('images/osca-sta-maria-logo.png') }}" alt="Office logo" class="size-24 object-contain" width="96" height="96">
                             </div>
                             <div class="flex flex-1 flex-col justify-center p-6 text-center sm:p-8">
-                                <h2 class="text-2xl leading-snug font-semibold tracking-tight text-osca-ink">{{ $officeDetails['office_name'] ?? 'Office of the Senior Citizen Affairs' }}</h2>
+                                <h2 class="text-2xl leading-snug font-semibold tracking-tight text-osca-ink">{{ match ($officeDetails['office_name'] ?? null) {
+                                    null, 'Office of the Senior Citizen Affairs' => 'office for senior citizen affairs',
+                                    default => $officeDetails['office_name'],
+                                } }}</h2>
                             </div>
                         </div>
                     </aside>
@@ -94,7 +101,7 @@
                                     <dl class="text-sm">
                                         <div class="flex flex-col gap-2"><dt class="font-semibold text-slate-800">Office schedule</dt><dd class="text-lg font-semibold leading-relaxed">{{ $officeHours }}</dd></div>
                                     </dl>
-                                    <p class="text-sm leading-relaxed text-slate-600">Closed on weekends and public holidays.</p>
+                                    <p class="text-sm leading-relaxed text-slate-600">{{ $officeHours === $defaultOfficeHours ? 'Closed on Fridays, weekends, and public holidays.' : 'Closed on weekends and public holidays.' }}</p>
                                 </div>
                             </div>
                             <p class="border-t border-slate-100 pt-6 text-sm leading-relaxed text-slate-600">Please call ahead for holiday schedules and any changes to office hours.</p>

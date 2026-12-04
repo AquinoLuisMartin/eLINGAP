@@ -4,14 +4,19 @@ namespace App\Http\Controllers\Payouts;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Payouts\StorePayoutScheduleRequest;
+use App\Models\AuditLog;
+use App\Models\BenefitEntitlement;
 use App\Models\BenefitSchedule;
 use App\Models\PayoutSchedule;
 use App\Models\Program;
+use App\Services\Reports\StaffReportPdf;
+use App\Services\Reports\StaffReportSpreadsheet;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\Response;
 
 class PayoutScheduleController extends Controller
 {
@@ -46,6 +51,44 @@ class PayoutScheduleController extends Controller
         Gate::authorize('viewAny', BenefitSchedule::class);
 
         return view('payouts.schedules.batch', ['schedule' => $benefitSchedule]);
+    }
+
+    public function exportRecipients(Request $request, BenefitSchedule $benefitSchedule, string $format, StaffReportPdf $pdf, StaffReportSpreadsheet $spreadsheet): Response
+    {
+        Gate::authorize('viewAny', BenefitSchedule::class);
+
+        $query = $benefitSchedule->listedEntitlements();
+        $total = (clone $query)->count();
+        $isPdf = $format === 'pdf';
+
+        $benefitSchedule->load('program:id,name');
+        $data = [
+            'title' => 'Payout recipient masterlist',
+            'type' => 'schedule-recipients',
+            'headings' => ['OSCA ID', 'Senior citizen', 'Barangay', 'Original period', 'Amount', 'Status'],
+            'rows' => $query->lazyById(200)->map(fn (BenefitEntitlement $entry) => [
+                $entry->seniorCitizen->osca_id_number ?? 'Not issued',
+                $entry->seniorCitizen->full_name,
+                $entry->seniorCitizen->barangay->name,
+                $entry->period_key,
+                $entry->amount === null ? 'Awaiting funds' : ($isPdf ? 'PHP '.number_format((float) $entry->amount, 2) : (float) $entry->amount),
+                $entry->scheduleStatusLabel(),
+            ]),
+            'total' => $total,
+            'generatedAt' => now(),
+            'generatedBy' => $request->user()->full_name,
+            'filterLabels' => ['Schedule' => $benefitSchedule->reference_number, 'Program' => $benefitSchedule->program->name],
+            'summary' => ['Payout window' => $benefitSchedule->payoutWindow(), 'Venue' => $benefitSchedule->location, 'Schedule status' => $benefitSchedule->workflowLabel()],
+        ];
+        $filename = 'payout-schedule-'.$benefitSchedule->id.'-recipients.'.$format;
+        $headers = ['Cache-Control' => 'private, no-store'];
+        $download = $isPdf
+            ? response($pdf->renderScheduleMasterlist($data), 200, $headers + ['Content-Type' => 'application/pdf', 'Content-Disposition' => 'attachment; filename="'.$filename.'"'])
+            : response()->streamDownload(fn () => $spreadsheet->write($data), $filename, $headers + ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
+
+        AuditLog::create(['user_id' => $request->user()->id, 'action' => 'report.exported', 'new_values' => ['report' => 'schedule-recipients', 'schedule_id' => $benefitSchedule->id, 'format' => $format, 'total' => $total], 'ip_address' => $request->ip()]);
+
+        return $download;
     }
 
     public function create(Request $request): View

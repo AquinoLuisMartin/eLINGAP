@@ -84,8 +84,8 @@ class PublicContentTest extends TestCase
         $this->get('/')->assertOk()
             ->assertSee('Sta. Maria Municipal Hall, R. Mercado Street (J.C. De Jesus St. / Poblacion area), Sta. Maria, Bulacan')
             ->assertSee('+63 44 288 2604')
-            ->assertSee('Monday to Friday: 8:00 AM – 5:00 PM')
-            ->assertSee('Closed on weekends and public holidays.')
+            ->assertSee('Monday to Thursday: 8:00 AM – 5:00 PM')
+            ->assertSee('Closed on Fridays, weekends, and public holidays.')
             ->assertSee('query=Sta.+Maria+Municipal+Hall', false)
             ->assertDontSee('Address not configured')->assertDontSee('Office hours not configured');
     }

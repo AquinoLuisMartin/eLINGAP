@@ -246,7 +246,7 @@ class BenefitScheduling
         Gate::authorize('manage', BenefitSchedule::class);
         DB::transaction(function () use ($entitlement, $target): void {
             $scheduleIds = array_filter([$entitlement->benefit_schedule_id, $target->id]);
-            $schedules = BenefitSchedule::query()->whereIn('id', $scheduleIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $schedules = BenefitSchedule::query()->with('program')->whereIn('id', $scheduleIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             $target = $schedules->get($target->id);
             $entitlement = BenefitEntitlement::query()->lockForUpdate()->findOrFail($entitlement->id);
             abort_unless($target->status === 'DRAFT' && $target->program_id === $entitlement->program_id, 422, 'Use a draft schedule for the same program.');
@@ -258,8 +258,9 @@ class BenefitScheduling
             }
             $senior = $entitlement->seniorCitizen;
             abort_unless($this->eligibility->barangayIsIncluded($senior, $target), 422, 'The barangay is outside this batch.');
-            $date = isset($entitlement->rule_snapshot['claim_window_months']) ? $target->scheduled_at->copy()->startOfDay() : $entitlement->eligibility_on;
-            if ($reason = $this->eligibility->reason($senior, $entitlement->rule_snapshot, $date, $entitlement->milestone_age)) {
+            $rules = $this->eligibility->rulesFor($target->program, $entitlement->rule_snapshot);
+            $date = isset($rules['claim_window_months']) ? $target->scheduled_at->copy()->startOfDay() : $entitlement->eligibility_on;
+            if ($reason = $this->eligibility->reason($senior, $rules, $date, $entitlement->milestone_age)) {
                 throw ValidationException::withMessages(['reschedule' => $reason]);
             }
             if ($reason = $this->eligibility->mergedDecemberReason($target, $senior, $entitlement)) {

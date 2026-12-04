@@ -115,6 +115,8 @@ Route::middleware(['auth', 'auth.session', 'active', EnsureCurrentCredentials::c
     Route::get('payout-schedules/processing', [PayoutScheduleController::class, 'index'])->name('payout-schedules.processing');
     Route::get('payout-schedules/history', [PayoutScheduleController::class, 'index'])->name('payout-schedules.history');
     Route::get('payout-schedules/batches/{benefitSchedule}', [PayoutScheduleController::class, 'manage'])->name('payout-schedules.manage');
+    Route::get('payout-schedules/batches/{benefitSchedule}/recipients/{format}', [PayoutScheduleController::class, 'exportRecipients'])
+        ->whereIn('format', ['pdf', 'xlsx'])->name('payout-schedules.recipients.export');
     Route::get('payout-schedules/create', [PayoutScheduleController::class, 'create'])->name('payout-schedules.create');
     Route::post('payout-schedules', [PayoutScheduleController::class, 'store'])->name('payout-schedules.store');
     Route::get('payout-schedules/{payoutSchedule}', [PayoutScheduleController::class, 'show'])->name('payout-schedules.show');

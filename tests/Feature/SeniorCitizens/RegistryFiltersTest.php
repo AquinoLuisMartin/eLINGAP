@@ -19,6 +19,22 @@ class RegistryFiltersTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_expanded_centenarian_assignments_appear_only_at_milestone_ages(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $this->seed(BenefitProgramSeeder::class);
+        $barangay = Barangay::create(['name' => 'Synthetic North', 'code' => 'SYN-N']);
+        $program = Program::where('benefit_code', Program::EXPANDED_CENTENARIANS)->sole();
+        $eligibleAges = [80, 85, 90, 95, 100];
+        foreach ([60, 79, 81, 99, 101, ...$eligibleAges] as $age) {
+            $senior = $this->senior($barangay, ['birth_date' => today()->subYears($age)]);
+            $senior->beneficiaries()->create(['program_id' => $program->id, 'status' => 'ACTIVE', 'enrolled_on' => today()]);
+        }
+
+        $this->get(route('senior-citizens.index'))->assertViewHas('seniorCitizens', fn ($rows) => $rows->filter(fn ($senior) => $senior->activeAssignments->isNotEmpty())->pluck('birth_date.age')->sort()->values()->all() === $eligibleAges);
+        $this->get(route('senior-citizens.index', ['program_id' => $program->id]))->assertViewHas('seniorCitizens', fn ($rows) => $rows->pluck('birth_date.age')->sort()->values()->all() === $eligibleAges);
+    }
+
     #[TestWith(['barangayId'])]
     #[TestWith(['age'])]
     #[TestWith(['status'])]

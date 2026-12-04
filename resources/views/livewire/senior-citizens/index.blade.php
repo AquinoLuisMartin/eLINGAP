@@ -133,7 +133,22 @@
                                 <td class="whitespace-normal! wrap-anywhere">{{ $seniorCitizen->barangay->name }}</td>
                                 <td class="whitespace-normal! wrap-anywhere">
                                     @if ($seniorCitizen->activeAssignments->isNotEmpty())
-                                        {{ $seniorCitizen->activeAssignments->map(fn ($assignment) => $assignment->program->assignmentName())->sort()->implode(', ') }}
+                                        @php $benefitNames = $seniorCitizen->activeAssignments->map(fn ($assignment) => $assignment->program->assignmentName())->sort(); @endphp
+                                        <p class="text-sm leading-snug">{{ $benefitNames->first() }}</p>
+                                        @if ($benefitNames->count() > 1)
+                                            <details class="group mt-1">
+                                                <summary class="inline-flex min-h-6 cursor-pointer list-none items-center gap-1 rounded-sm text-xs font-medium text-[var(--blue)] hover:underline dark:text-blue-300 [&::-webkit-details-marker]:hidden">
+                                                    <x-admin.icon name="chevron-right" size="14" class="shrink-0 group-open:rotate-90" />
+                                                    <span class="group-open:hidden">+{{ $benefitNames->count() - 1 }} more</span>
+                                                    <span class="hidden group-open:inline">Show fewer</span>
+                                                </summary>
+                                                <ul class="mt-1 list-disc space-y-1 pl-4 text-sm leading-snug">
+                                                    @foreach ($benefitNames->skip(1) as $benefitName)
+                                                        <li>{{ $benefitName }}</li>
+                                                    @endforeach
+                                                </ul>
+                                            </details>
+                                        @endif
                                     @else
                                         <span class="text-[var(--muted)]">None assigned</span>
                                     @endif
@@ -154,7 +169,11 @@
                 </table>
             </x-staff.table>
             @if ($seniorCitizens->hasPages())
-                {{ $seniorCitizens->onEachSide(1)->links('components.pagination.livewire', ['label' => 'Senior masterlist pagination', 'scrollTarget' => 'registry-results-title']) }}
+                {{ $seniorCitizens->links('components.pagination.livewire', [
+                    'label' => 'Senior masterlist pagination',
+                    'scrollTarget' => 'registry-results-title',
+                    'compact' => true,
+                ]) }}
             @endif
         </section>
     </div>

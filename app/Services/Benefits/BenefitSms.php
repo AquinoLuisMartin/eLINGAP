@@ -40,13 +40,13 @@ class BenefitSms
         if (! $entry->schedule?->isPublished() || $entry->schedule->pendingClaimStatus() !== $entry->status || $entry->schedule->program->status !== 'ACTIVE') {
             return false;
         }
-        $on = isset($entry->rule_snapshot['claim_window_months']) ? now()->startOfDay() : $entry->eligibility_on;
-
         $eligibility = app(BenefitEligibility::class);
+        $rules = $eligibility->rulesFor($entry->schedule->program, $entry->rule_snapshot);
+        $on = isset($rules['claim_window_months']) ? today() : $entry->eligibility_on;
 
         return $eligibility->barangayIsIncluded($entry->seniorCitizen, $entry->schedule)
             && $eligibility->mergedDecemberReason($entry->schedule, $entry->seniorCitizen, $entry) === null
-            && $eligibility->reason($entry->seniorCitizen, $entry->rule_snapshot, $on, $entry->milestone_age) === null;
+            && $eligibility->reason($entry->seniorCitizen, $rules, $on, $entry->milestone_age) === null;
     }
 
     private function entries(BenefitSchedule $schedule, ?int $barangay): HasMany

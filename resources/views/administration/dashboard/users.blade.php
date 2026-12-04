@@ -26,7 +26,7 @@
 </dl>
 
 <section class="min-w-0 rounded-lg border border-[var(--line)] bg-[var(--white)]" aria-labelledby="account-directory-heading">
-    <div class="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--line)] px-4 py-3 sm:px-5">
+    <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 pt-4 pb-2 sm:px-5">
         <h3 id="account-directory-heading" class="text-base font-semibold">Account directory</h3>
         <p class="text-sm text-[var(--muted)] tabular-nums" role="status">
             @if ($users->total())
@@ -36,14 +36,15 @@
             @endif
         </p>
     </div>
-    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-4 py-3 sm:px-5" role="group" aria-label="Account filters">
-        <label class="user-search min-h-11 bg-[var(--paper)]! focus-within:outline-2 focus-within:outline-[var(--blue)]">
+    <div class="flex flex-col gap-2 border-b border-[var(--line)] px-4 pt-1 pb-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-5" role="group" aria-label="Account filters">
+        <label class="user-search min-h-11 w-full! bg-[var(--paper)]! sm:max-w-xs focus-within:outline-2 focus-within:outline-[var(--blue)]">
             <x-admin.icon name="search" size="17" class="shrink-0" />
             <input class="bg-transparent! outline-none!" type="search" wire:model.live.debounce.300ms="userQuery" placeholder="Search users" aria-label="Search users" />
         </label>
-        <div class="inline-flex flex-wrap gap-1 rounded-md border border-[var(--line)] p-1" role="group" aria-label="Account status">
-            @foreach (['All', 'Active', 'Suspended'] as $filter)
-                <button type="button" wire:key="user-status-{{ $filter }}" @class(['min-h-9 cursor-pointer rounded-sm px-3 text-sm hover:bg-[var(--paper)]', 'bg-[var(--paper)] font-semibold text-[var(--blue)] dark:text-blue-300' => $userStatusFilter === $filter, 'text-[var(--muted)]' => $userStatusFilter !== $filter]) aria-pressed="{{ $userStatusFilter === $filter ? 'true' : 'false' }}" wire:click="$set('userStatusFilter', '{{ $filter }}')">
+        <div class="inline-flex flex-wrap gap-1 self-start rounded-md bg-[var(--paper)] p-1 sm:self-auto" role="group" aria-label="Account status">
+            @foreach (['All' => 'users', 'Active' => 'user-round-check', 'Suspended' => 'user-round-x'] as $filter => $icon)
+                <button type="button" wire:key="user-status-{{ $filter }}" @class(['inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-sm px-2.5 text-sm hover:bg-[var(--white)]', 'bg-[var(--white)] font-semibold text-[var(--blue)] shadow-xs dark:text-blue-300' => $userStatusFilter === $filter, 'text-[var(--muted)]' => $userStatusFilter !== $filter]) aria-pressed="{{ $userStatusFilter === $filter ? 'true' : 'false' }}" wire:click="$set('userStatusFilter', '{{ $filter }}')">
+                    <x-admin.icon :name="$icon" size="14" class="shrink-0" />
                     {{ $filter }}
                 </button>
             @endforeach
@@ -51,7 +52,7 @@
     </div>
 
     <x-staff.table label="User accounts" wire:loading.class="opacity-60" wire:target="userQuery,userStatusFilter">
-        <table class="w-full min-w-200 [&_td]:align-middle [&_th]:bg-[var(--paper)]">
+        <table class="w-full min-w-200 [&_td]:align-middle [&_th]:bg-[var(--paper)] [&_:is(th,td)]:px-3! [&_:is(th,td)]:py-2.5! [&_:is(th,td):first-child]:pl-4! [&_:is(th,td):last-child]:pr-4! sm:[&_:is(th,td):first-child]:pl-5! sm:[&_:is(th,td):last-child]:pr-5! [&_tbody_tr:hover]:bg-[var(--paper)]">
             <thead>
                 <tr>
                     <th scope="col">User</th>
@@ -60,7 +61,7 @@
                     <th scope="col">Status</th>
                     <th scope="col">Last sign-in</th>
                     <th scope="col">Created</th>
-                    <th scope="col">Actions</th>
+                    <th scope="col" class="text-right!">Actions</th>
                 </tr>
             </thead>
             <tbody>
@@ -78,17 +79,18 @@
                                 {{ $user->is_active ? 'Active' : 'Suspended' }}
                             </span>
                         </td>
-                        <td class="tabular-nums">{{ $user->last_login_at?->format('M j, Y g:i A') ?? 'Never' }}</td>
-                        <td class="tabular-nums">{{ $user->created_at->format('M j, Y') }}</td>
+                        <td class="whitespace-nowrap tabular-nums">{{ $user->last_login_at?->format('M j, Y g:i A') ?? 'Never' }}</td>
+                        <td class="whitespace-nowrap tabular-nums">{{ $user->created_at->format('M j, Y') }}</td>
                         <td>
-                            <div class="flex items-center gap-3">
+                            <div class="flex items-center justify-end gap-2 whitespace-nowrap">
                                 @can('update', $user)
                                     <a class="text-button min-h-9 gap-1.5 hover:underline" aria-label="Edit {{ $user->full_name }}" href="{{ route('administration.users.edit', $user) }}">
                                         <x-admin.icon name="pencil" size="15" /> Edit
                                     </a>
                                 @endcan
                                 @can('manageAccess', $user)
-                                    <button type="button" class="secondary-button min-h-9! px-2.5! py-1.5! text-xs!" wire:click="toggleUserStatus({{ $user->id }})" wire:loading.attr="disabled" wire:target="toggleUserStatus({{ $user->id }})">
+                                    <button type="button" class="secondary-button min-h-9! gap-1.5 px-2.5! py-1.5! text-xs!" wire:click="toggleUserStatus({{ $user->id }})" wire:loading.attr="disabled" wire:target="toggleUserStatus({{ $user->id }})">
+                                        <x-admin.icon :name="$user->is_active ? 'user-round-minus' : 'user-round-check'" size="14" class="shrink-0" />
                                         {{ $user->is_active ? 'Suspend' : 'Activate' }}
                                     </button>
                                 @endcan

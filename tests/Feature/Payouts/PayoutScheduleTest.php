@@ -7,6 +7,7 @@ use App\Livewire\Benefits\Workspace;
 use App\Models\Barangay;
 use App\Models\BenefitSchedule;
 use App\Models\Program;
+use App\Models\SeniorCitizen;
 use App\Models\User;
 use App\Services\OfficeSettings;
 use Database\Seeders\BenefitProgramSeeder;
@@ -14,6 +15,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Log;
 use Livewire\Livewire;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Tests\TestCase;
@@ -285,6 +287,58 @@ class PayoutScheduleTest extends TestCase
     public function test_guests_cannot_open_payout_scheduling(): void
     {
         $this->get(route('payout-schedules.create'))->assertRedirect(route('login'));
+    }
+
+    #[TestWith(['APPROVED', 'Pending', 2100])]
+    #[TestWith(['CLOSED', 'Unclaimed', 16])]
+    public function test_schedule_recipient_downloads_include_all_listed_rows_and_outcomes(string $status, string $outcome, int $recipientCount): void
+    {
+        $this->actingAs(User::factory()->create());
+        $this->seed(BenefitProgramSeeder::class);
+        $program = Program::where('benefit_code', 'december-assistance')->sole();
+        $schedule = $this->schedule($program);
+        $schedule->update(['status' => $status, 'scheduled_at' => $status === 'APPROVED' ? now()->addDay() : now()]);
+        $barangay = Barangay::create(['name' => 'Synthetic area', 'code' => 'EXPORT']);
+        $assignedCount = $status === 'CLOSED' ? $recipientCount - 1 : $recipientCount;
+        foreach (range(1, $recipientCount + 1) as $index) {
+            $senior = SeniorCitizen::create([
+                'barangay_id' => $barangay->id, 'first_name' => 'Synthetic '.$index, 'last_name' => 'Recipient',
+                'birth_date' => '1948-01-01', 'sex' => 'FEMALE', 'address' => 'Synthetic address',
+                'status' => 'VERIFIED', 'osca_id_number' => sprintf('00-%04d', $index),
+            ]);
+            $entry = $senior->benefitEntitlements()->create([
+                'program_id' => $program->id, 'benefit_schedule_id' => $index <= $assignedCount ? $schedule->id : null,
+                'period_key' => '2026', 'eligibility_on' => today(), 'amount' => 500, 'status' => 'PENDING', 'rule_snapshot' => [],
+            ]);
+            if ($index === $recipientCount && $status === 'CLOSED') {
+                $schedule->recipients()->create(['benefit_entitlement_id' => $entry->id, 'outcome' => 'UNCLAIMED']);
+            }
+        }
+        $pdfUrl = route('payout-schedules.recipients.export', [$schedule, 'pdf']);
+        $xlsxUrl = route('payout-schedules.recipients.export', [$schedule, 'xlsx']);
+
+        $this->get(route('payout-schedules.manage', $schedule))->assertOk()->assertSee($pdfUrl)->assertSee($xlsxUrl)
+            ->assertDontSeeHtml('<th scope="col">Action</th>');
+        $pdf = $this->get($pdfUrl)->assertDownload('payout-schedule-'.$schedule->id.'-recipients.pdf')->assertHeader('Content-Type', 'application/pdf');
+        $this->assertStringStartsWith('%PDF-', $pdf->getContent());
+        preg_match('/\/Type \/Pages\s+\/Kids\s*\[[^\]]*\]\s*\/Count\s+(\d+)/s', $pdf->getContent(), $matches);
+        $this->assertGreaterThanOrEqual((int) ceil($recipientCount / 35), (int) ($matches[1] ?? 0));
+
+        $xlsx = $this->get($xlsxUrl)->assertDownload('payout-schedule-'.$schedule->id.'-recipients.xlsx');
+        $path = tempnam(sys_get_temp_dir(), 'payout-xlsx-');
+        try {
+            file_put_contents($path, $xlsx->streamedContent());
+            $book = IOFactory::createReader('Xlsx')->load($path);
+            $sheet = $book->getSheetByName('Records');
+            $lastRow = $recipientCount + 1;
+            $this->assertSame($lastRow, $sheet->getHighestDataRow());
+            $this->assertSame(sprintf('00-%04d', $recipientCount), $sheet->getCell('A'.$lastRow)->getValue());
+            $this->assertSame('PHP 500.00', $sheet->getCell('E'.$lastRow)->getFormattedValue());
+            $this->assertSame($outcome, $sheet->getCell('F'.$lastRow)->getValue());
+            $book->disconnectWorksheets();
+        } finally {
+            unlink($path);
+        }
     }
 
     private function schedule(Program $program): BenefitSchedule

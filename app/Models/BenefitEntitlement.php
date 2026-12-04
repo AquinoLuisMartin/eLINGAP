@@ -22,6 +22,17 @@ class BenefitEntitlement extends Model
         return $this->belongsTo(Program::class);
     }
 
+    public function scheduleStatusLabel(): string
+    {
+        $outcome = $this->historical_outcome ?? $this->status->value;
+
+        return match ($outcome) {
+            'UNPAID', 'SELECTED' => 'Pending',
+            'REVERSED' => 'Unclaimed',
+            default => ucfirst(strtolower($outcome)),
+        };
+    }
+
     public function seniorCitizen(): BelongsTo
     {
         return $this->belongsTo(SeniorCitizen::class);

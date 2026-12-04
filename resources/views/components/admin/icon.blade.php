@@ -15,6 +15,7 @@
         'arrow-right', 'key-round', 'log-in', 'shield-alert',
         'user-round-check', 'user-round-minus', 'user-round-plus', 'user-round-x',
         'id-card', 'printer', 'printer-check', 'printer-x',
+        'calendar-check', 'calendar-plus', 'clipboard-check', 'list-checks',
     ];
     $icon = match ($name) {
         'dashboard' => 'layout-dashboard',

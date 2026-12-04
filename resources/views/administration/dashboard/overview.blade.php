@@ -18,15 +18,7 @@
             'Suspended accounts' => [$accounts['suspended'], 'user-round-x'],
             'Failed sign-ins today' => [$monitoring['failed_sign_ins'], 'shield-alert'],
         ] as $label => [$value, $icon])
-            <div class="grid min-w-0 content-start gap-2 rounded-lg border border-[var(--line)] bg-[var(--white)] p-3 sm:p-4" wire:key="admin-metric-{{ $loop->index }}">
-                <dt class="flex items-start gap-2 text-sm font-medium text-[var(--muted)]">
-                    <x-admin.icon :name="$icon" class="mt-0.5 shrink-0" />
-                    {{ $label }}
-                </dt>
-                <dd class="text-2xl leading-none font-semibold tracking-tight tabular-nums wrap-anywhere sm:text-[2rem]">
-                    {{ number_format($value) }}
-                </dd>
-            </div>
+            <x-admin.stat-card :label="$label" :value="$value" :icon="$icon" wire:key="admin-metric-{{ $loop->index }}" />
         @endforeach
     </dl>
 
@@ -110,6 +102,10 @@
                             'LOGOUT' => 'log-out',
                             'senior_id.officials_updated' => 'settings',
                             'report.exported' => 'download',
+                            'benefit.schedule_created', 'payout.schedule_created' => 'calendar-plus',
+                            'benefit.schedule_published' => 'calendar-check',
+                            'benefit.recipients_prepared' => 'list-checks',
+                            'benefit.recipient_reviewed' => 'clipboard-check',
                             default => 'file-text',
                         };
                     @endphp

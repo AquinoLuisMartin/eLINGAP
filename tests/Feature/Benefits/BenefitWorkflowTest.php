@@ -348,6 +348,12 @@ class BenefitWorkflowTest extends TestCase
     public function test_centenarians_become_eligible_on_each_milestone_birthday_and_keep_their_existing_program(): void
     {
         $program = $this->program(Program::EXPANDED_CENTENARIANS);
+        $rules = $program->benefit_rules;
+        $rules['milestones'][60] = 10000;
+        $rules['claim_window_months'] = 18;
+        $program->update(['benefit_rules' => $rules]);
+        $this->senior(['birth_date' => today()->subYears(60)]);
+        $this->senior(['birth_date' => today()->subYears(81)]);
         $pension = $this->program(Program::LOCAL_PENSION);
         $seniors = collect([80, 85, 90, 95, 100])->mapWithKeys(fn ($age) => [
             $age => $this->senior(['birth_date' => today()->subYears($age)->addDay()->toDateString()]),
@@ -379,7 +385,7 @@ class BenefitWorkflowTest extends TestCase
         $this->assertSame(5, $program->beneficiaries()->where('status', 'ACTIVE')->count());
         $this->assertSame('ACTIVE', $previous->fresh()->status);
         $this->assertSame(['AGE-80', 'AGE-85', 'AGE-90', 'AGE-95', 'AGE-100'], $program->benefitEntitlements()->orderBy('senior_citizen_id')->pluck('period_key')->all());
-        $this->get(route('senior-citizens.index'))->assertOk()->assertSee('Expanded Centenarian Program, Localized Social Pension')
+        $this->get(route('senior-citizens.index'))->assertOk()->assertSeeInOrder(['Expanded Centenarian Program', 'Localized Social Pension'])
             ->assertDontSee('Expanded Centenarian Program &middot; Age', false)->assertDontSee('Program selection required');
         $this->get(route('senior-citizens.index', ['program_id' => $program->id]))->assertOk()
             ->assertViewHas('seniorCitizens', fn ($records) => $records->total() === 5)

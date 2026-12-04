@@ -4,7 +4,6 @@ namespace App\Livewire\Benefits;
 
 use App\Models\BenefitEntitlement;
 use App\Models\BenefitSchedule;
-use App\Models\BenefitScheduleRecipient;
 use App\Services\Benefits\BenefitEligibility;
 use App\Services\Benefits\BenefitPayments;
 use App\Services\Benefits\BenefitRecipientPreparation;
@@ -183,16 +182,10 @@ class SchedulePanel extends Component
     public function render(BenefitEligibility $eligibility): View
     {
         $schedule = $this->schedule();
-        $entries = BenefitEntitlement::query()->select(['id', 'benefit_schedule_id', 'senior_citizen_id', 'period_key', 'amount', 'status', 'reviewed_at'])
-            ->where(fn ($query) => $query->where('benefit_schedule_id', $schedule->id)
-                ->when($schedule->status === 'CLOSED', fn ($query) => $query->orWhereIn('id', $schedule->recipients()->whereIn('outcome', ['CLAIMED', 'UNCLAIMED', 'REVERSED'])->select('benefit_entitlement_id'))))
-            ->when($schedule->status === 'CLOSED', fn ($query) => $query->addSelect(['historical_outcome' => BenefitScheduleRecipient::query()
-                ->select('outcome')->where('benefit_schedule_id', $schedule->id)->whereColumn('benefit_entitlement_id', 'benefit_entitlements.id')]))
+        $entries = $schedule->listedEntitlements()
             ->withExists('activePayoutNotifications as already_notified')
-            ->with([
-                'seniorCitizen:id,barangay_id,osca_id_number,first_name,middle_name,last_name,name_suffix,status',
-                'seniorCitizen.barangay:id,name', 'payments' => fn ($query) => $query->where('benefit_schedule_id', $schedule->id)->select(['id', 'benefit_entitlement_id', 'reversed_at']),
-            ])->orderBy('id')->paginate(15, pageName: 'recipientsPage');
+            ->with(['payments' => fn ($query) => $query->where('benefit_schedule_id', $schedule->id)->select(['id', 'benefit_entitlement_id', 'reversed_at'])])
+            ->paginate(15, pageName: 'recipientsPage');
 
         return view('livewire.benefits.schedule-panel', [
             'schedule' => $schedule,

@@ -279,6 +279,8 @@ class PayoutRecordsTest extends TestCase
         Livewire::test(Index::class)->set('status', 'PENDING')
             ->assertSeeHtml('aria-label="Payout records pagination"')
             ->assertSeeHtml('aria-current="page" aria-label="Page 1"')
+            ->assertSeeInOrder(['Previous', 'Page 1 of 2', 'Next'])
+            ->assertDontSeeHtml('aria-label="Go to page 2"')
             ->assertViewHas('payouts', fn ($rows) => $rows->count() === 15 && $rows->total() === 16)
             ->call('nextPage')->assertSet('paginators.page', 2)->assertSet('status', 'PENDING')
             ->assertViewHas('payouts', fn ($rows) => $rows->count() === 1 && $rows->first()->id === $first->id)

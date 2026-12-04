@@ -1,12 +1,12 @@
 <section class="page-intro"><div><p class="section-kicker">Registry monitoring</p><h2>Senior Records Registry</h2><p class="section-subtitle">{{ number_format($this->summary['seniors']) }} registered seniors across {{ number_format($this->barangayCounts->count()) }} barangays.</p></div></section>
-<div class="stat-strip">
+<dl class="mb-5 grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4" aria-label="Registry summary">
     @foreach ($this->registryCounts as $label => $total)
-        <div class="mini-stat" wire:key="registry-count-{{ $loop->index }}"><span class="mini-stat-dot blue"></span><div><small>{{ $label }}</small><strong>{{ number_format($total) }}</strong></div></div>
+        <x-admin.stat-card :label="$label" :value="$total" :icon="$loop->first ? 'users' : 'calendar-days'" wire:key="registry-count-{{ $loop->index }}" />
     @endforeach
-</div>
+</dl>
 <div class="panel table-panel" wire:loading.class="data-refreshing" wire:target="search,recordFilter,previousPage,nextPage,gotoPage">
     <div class="table-tools"><div class="filter-pills">
-        @foreach (['All', 'PENDING', 'VERIFIED', 'ARCHIVED', 'DECEASED', 'TRANSFERRED'] as $filter)
+        @foreach (['All', 'VERIFIED', 'DECEASED', 'TRANSFERRED'] as $filter)
             <button wire:key="record-filter-{{ $filter }}" type="button" class="{{ $recordFilter === $filter ? 'selected' : '' }}" aria-pressed="{{ $recordFilter === $filter ? 'true' : 'false' }}" wire:click="$set('recordFilter', '{{ $filter }}')">{{ ucfirst(strtolower($filter)) }}</button>
         @endforeach
     </div></div>

@@ -194,7 +194,11 @@
             </x-staff.table>
         </div>
         @if ($registrations->hasPages())
-            {{ $registrations->onEachSide(1)->links('components.pagination.livewire', ['label' => 'Registrations pagination', 'scrollTarget' => 'registration-results-title']) }}
+            {{ $registrations->links('components.pagination.livewire', [
+                'label' => 'Registrations pagination',
+                'scrollTarget' => 'registration-results-title',
+                'compact' => true,
+            ]) }}
         @endif
     </section>
     @if ($canPrint)<livewire:senior-citizens.id-print-management />@endif

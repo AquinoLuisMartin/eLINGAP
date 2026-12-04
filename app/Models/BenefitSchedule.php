@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Enums\BenefitStatus;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Casts\Json;
 use Illuminate\Database\Eloquent\Model;
@@ -88,6 +89,17 @@ class BenefitSchedule extends Model
     public function entitlements(): HasMany
     {
         return $this->hasMany(BenefitEntitlement::class);
+    }
+
+    public function listedEntitlements(): Builder
+    {
+        return BenefitEntitlement::query()->select(['id', 'benefit_schedule_id', 'senior_citizen_id', 'period_key', 'amount', 'status', 'reviewed_at'])
+            ->where(fn ($query) => $query->where('benefit_schedule_id', $this->id)
+                ->when($this->status === 'CLOSED', fn ($query) => $query->orWhereIn('id', $this->recipients()->whereIn('outcome', ['CLAIMED', 'UNCLAIMED', 'REVERSED'])->select('benefit_entitlement_id'))))
+            ->when($this->status === 'CLOSED', fn ($query) => $query->addSelect(['historical_outcome' => BenefitScheduleRecipient::query()
+                ->select('outcome')->where('benefit_schedule_id', $this->id)->whereColumn('benefit_entitlement_id', 'benefit_entitlements.id')]))
+            ->with(['seniorCitizen:id,barangay_id,osca_id_number,first_name,middle_name,last_name,name_suffix,status', 'seniorCitizen.barangay:id,name'])
+            ->orderBy('id');
     }
 
     public function recipients(): HasMany

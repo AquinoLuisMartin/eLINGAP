@@ -120,7 +120,26 @@
             @endif
         @endcan
         <p wire:loading class="my-3 text-sm" role="status">Updating schedule...</p>
-        @php($showRecipientActions = $schedule->status !== 'DRAFT' || $requiresRecipientReview)
+        @if ($recipientTotal)
+            <div class="mt-4 flex flex-wrap items-center gap-2">
+                <a class="secondary-button gap-2" href="{{ route('payout-schedules.recipients.export', [$schedule, 'pdf']) }}"><x-admin.icon name="file-text" size="16" /> Export PDF</a>
+                <a class="secondary-button gap-2" href="{{ route('payout-schedules.recipients.export', [$schedule, 'xlsx']) }}"><x-admin.icon name="download" size="16" /> Export XLSX</a>
+            </div>
+        @endif
+        @php
+            $canManageRecipients = auth()->user()->can('manage', \App\Models\BenefitSchedule::class);
+            $canReviewRecipients = $schedule->status === 'DRAFT' && $requiresRecipientReview && ! $schedule->preparation_token && ! $schedule->preparation_failed_at;
+            $canClaimRecipients = $schedule->canProcess();
+            $canRescheduleRecipients = $schedule->status === 'CLOSED' && $rescheduleTargets->isNotEmpty();
+            $recipientActions = $entries->keyBy('id')->map(fn ($entry) => match (true) {
+                ! $canManageRecipients => null,
+                $canReviewRecipients => 'review',
+                $canClaimRecipients && $schedule->claimIsPending($entry->status) => 'claim',
+                $canRescheduleRecipients && $entry->status->value === 'UNCLAIMED' && $entry->benefit_schedule_id === $schedule->id => 'reschedule',
+                default => null,
+            });
+            $showRecipientActions = $recipientActions->filter()->isNotEmpty() || $entries->contains(fn ($entry) => $entry->payments->isNotEmpty());
+        @endphp
         <x-staff.table id="schedule-recipients" label="Schedule recipients" class="mt-4 scroll-mt-6">
             <table><thead><tr><th scope="col">Senior / ID</th><th scope="col">Barangay</th><th scope="col">Original period</th><th scope="col">Amount</th><th scope="col">Status</th>@if ($showRecipientActions)<th scope="col">Action</th>@endif</tr></thead><tbody>
                 @forelse ($entries as $entry)
@@ -130,22 +149,20 @@
                         <td>{{ $entry->period_key }}</td>
                         <td>{{ $entry->amount === null ? 'Awaiting funds' : 'PHP '.number_format((float) $entry->amount, 2) }}</td>
                         <td>
-                            {{ match ($entry->historical_outcome ?? $entry->status->value) { 'UNPAID', 'SELECTED' => 'Pending', 'REVERSED' => 'Unclaimed', default => ucfirst(strtolower($entry->historical_outcome ?? $entry->status->value)) } }}
+                            {{ $entry->scheduleStatusLabel() }}
                             @if ($schedule->status === 'DRAFT' && $requiresRecipientReview)<p class="text-xs text-slate-500">{{ $entry->reviewed_at ? 'Staff checked' : 'Needs staff review' }}</p>@endif
                             @if ($entry->already_notified)<p class="text-xs text-slate-500">Already Notified</p>@endif
                             @if ($entry->payments->whereNotNull('reversed_at')->isNotEmpty())<p class="text-xs text-slate-500">Reversed claim</p>@endif
                         </td>
                         @if ($showRecipientActions)
                         <td>
-                            @can('manage', \App\Models\BenefitSchedule::class)
-                                @if ($schedule->status === 'DRAFT' && ! $schedule->preparation_token && ! $schedule->preparation_failed_at)
-                                    <div class="flex gap-3"><button type="button" class="text-button" wire:click="review({{ $entry->id }}, true)" wire:loading.attr="disabled">Check and include</button><button type="button" class="text-button" wire:click="review({{ $entry->id }}, false)" wire:loading.attr="disabled">Exclude</button></div>
-                                @elseif ($schedule->canProcess() && $schedule->claimIsPending($entry->status))
-                                    <button type="button" class="primary-button" wire:click="$dispatch('view-payout', { source: 'benefit', payoutId: {{ $entry->id }} })">Record claim</button>
-                                @elseif ($schedule->status === 'CLOSED' && $entry->status->value === 'UNCLAIMED' && $entry->benefit_schedule_id === $schedule->id && $rescheduleTargets->isNotEmpty())
-                                    <button type="button" class="text-button" wire:click="reschedule({{ $entry->id }})" wire:loading.attr="disabled">Reschedule</button>
-                                @endif
-                            @endcan
+                            @if ($recipientActions[$entry->id] === 'review')
+                                <div class="flex gap-3"><button type="button" class="text-button" wire:click="review({{ $entry->id }}, true)" wire:loading.attr="disabled">Check and include</button><button type="button" class="text-button" wire:click="review({{ $entry->id }}, false)" wire:loading.attr="disabled">Exclude</button></div>
+                            @elseif ($recipientActions[$entry->id] === 'claim')
+                                <button type="button" class="primary-button" wire:click="$dispatch('view-payout', { source: 'benefit', payoutId: {{ $entry->id }} })">Record claim</button>
+                            @elseif ($recipientActions[$entry->id] === 'reschedule')
+                                <button type="button" class="text-button" wire:click="reschedule({{ $entry->id }})" wire:loading.attr="disabled">Reschedule</button>
+                            @endif
                             @if ($entry->payments->isNotEmpty())
                                 <button type="button" class="text-button" wire:click="$dispatch('view-payout', { source: 'benefit', payoutId: {{ $entry->id }} })">View claim history</button>
                             @endif

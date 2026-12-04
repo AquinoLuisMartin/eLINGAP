@@ -14,8 +14,6 @@ use Illuminate\Support\Facades\DB;
 
 class ExpandedCentenarianEligibility
 {
-    private const MILESTONE_AGES = [80, 85, 90, 95, 100];
-
     public function __construct(private BenefitEligibility $eligibility = new BenefitEligibility) {}
 
     public function program(bool $includeInactive = false): ?Program
@@ -60,7 +58,7 @@ class ExpandedCentenarianEligibility
                     default => 'Not eligible',
                 },
             ];
-        }, self::MILESTONE_AGES);
+        }, Program::EXPANDED_CENTENARIAN_AGES);
     }
 
     public function candidates(Program $program, Carbon $on): Builder
@@ -81,6 +79,7 @@ class ExpandedCentenarianEligibility
             ->when($rules['local_resident'] ?? false, fn ($query) => $query->whereRelation('barangay', 'is_active', true)
                 ->whereRaw("(requirements_checks ->> 'residency') IS DISTINCT FROM 'false'"))
             ->whereRaw("$birthday <= ?::date and $birthday + make_interval(months => ?) >= ?::date", [$date, $months, $date])
+            ->whereRaw('extract(year from age(?::date, birth_date)) = milestones.age', [$date])
             ->whereNotExists(BenefitEntitlement::query()->selectRaw('1')
                 ->whereColumn('senior_citizen_id', 'senior_citizens.id')->where('program_id', $program->id)
                 ->whereRaw("period_key = 'AGE-' || milestones.age")->where('status', 'CLAIMED'))
