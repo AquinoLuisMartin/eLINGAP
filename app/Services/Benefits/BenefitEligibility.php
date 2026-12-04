@@ -35,7 +35,7 @@ class BenefitEligibility
 
     public function fixedRules(Program $program): array
     {
-        return match ($program->benefit_code) {
+        $rules = match ($program->benefit_code) {
             'december-assistance' => ['cadence' => 'ANNUAL', 'payout_month' => 12, 'age_min' => 60, 'age_max' => 89, 'enrolled_only' => false],
             'december-assistance-90' => ['cadence' => 'ANNUAL', 'payout_month' => 12, 'age_min' => 90, 'age_max' => 90, 'enrolled_only' => false],
             'december-assistance-100' => ['cadence' => 'ANNUAL', 'payout_month' => 12, 'age_min' => 100, 'age_max' => 100, 'enrolled_only' => false],
@@ -47,6 +47,12 @@ class BenefitEligibility
             Program::PROVINCIAL_CENTENARIAN => ['cadence' => 'MILESTONE', 'enrolled_only' => false, 'groceries' => true],
             default => [],
         };
+
+        if (app()->isProduction() && ! in_array($program->benefit_code, ['december-assistance', Program::LOCAL_PENSION], true)) {
+            $rules['enrolled_only'] = true;
+        }
+
+        return $rules;
     }
 
     public function requiresRecipientReview(BenefitSchedule $schedule): bool

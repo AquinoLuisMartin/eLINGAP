@@ -137,6 +137,10 @@ class ExpandedCentenarianEligibility
 
         $on = today();
         $rules = $this->eligibility->rulesFor($program);
+        if ($rules['enrolled_only']) {
+            return $totals;
+        }
+
         $snapshot = json_encode([...$rules, 'government_level' => $program->government_level, 'program_name' => $program->name], JSON_THROW_ON_ERROR);
         foreach ($rules['milestones'] ?? [] as $age => $amount) {
             $this->candidates($program, $on)->where('milestones.age', $age)

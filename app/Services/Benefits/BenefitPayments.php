@@ -51,7 +51,8 @@ class BenefitPayments
                 throw ValidationException::withMessages(['claim' => $reason]);
             }
             $requiresAssignment = in_array($schedule->program->benefit_code, Program::MANUAL_PROGRAMS, true)
-                || ($entitlement->rule_snapshot['enrolled_only'] ?? false);
+                || ($entitlement->rule_snapshot['enrolled_only'] ?? false)
+                || ($this->eligibility->fixedRules($schedule->program)['enrolled_only'] ?? false);
             abort_if($requiresAssignment && ! $senior->activeAssignments()->where('program_id', $schedule->program_id)->exists(), 422, 'The beneficiary is no longer active in this program.');
             if ($schedule->published_at !== null) {
                 abort_unless($schedule->recipients()->where('benefit_entitlement_id', $entitlement->id)->whereIn('outcome', ['PENDING', 'REVERSED'])->exists(), 409, 'This beneficiary is not scheduled for payout.');

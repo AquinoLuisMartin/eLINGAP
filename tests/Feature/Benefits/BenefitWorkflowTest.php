@@ -231,6 +231,35 @@ class BenefitWorkflowTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['action' => 'senior_citizen.id_generated', 'auditable_id' => $senior->id]);
     }
 
+    public function test_production_limits_automatic_enrollment_to_the_two_default_programs(): void
+    {
+        $this->app->instance('env', 'production');
+        Storage::fake('local');
+        Program::create([
+            'name' => 'Synthetic additional program', 'agency' => 'OSCA', 'status' => 'ACTIVE',
+            'benefit_rules' => ['enrolled_only' => false],
+        ]);
+        $records = app(SeniorEligibilityRecord::class);
+        $seniors = collect([80, 90, 100])->mapWithKeys(fn ($age) => [
+            $age => $this->senior(['birth_date' => today()->subYearsNoOverflow($age), 'id_generated_at' => null]),
+        ]);
+
+        foreach ($seniors as $senior) {
+            $this->idPhoto($senior);
+            $records->issueId($senior);
+        }
+        $this->artisan('benefits:sync-assignments')->expectsOutput('0 automatic program assignments saved.')->assertSuccessful();
+        $this->artisan('benefits:sync-centenarians')->expectsOutput('0 new centenarian entitlements and 0 program assignments saved.')->assertSuccessful();
+
+        foreach ($seniors as $age => $senior) {
+            $expected = $age === 80 ? ['december-assistance', Program::LOCAL_PENSION] : [Program::LOCAL_PENSION];
+            $this->assertEqualsCanonicalizing($expected, $senior->activeAssignments()->with('program')->get()->pluck('program.benefit_code')->all());
+        }
+
+        $assignment = app(BenefitAssignment::class)->assign($seniors[90], $this->program('december-assistance-90'));
+        $this->assertSame(auth()->id(), $assignment->assigned_by);
+    }
+
     public function test_generated_osca_ids_use_the_issuance_year_and_database_sequence(): void
     {
         Storage::fake('local');

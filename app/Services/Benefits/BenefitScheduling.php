@@ -150,6 +150,10 @@ class BenefitScheduling
                     if (! $this->eligibility->barangayIsIncluded($senior, $schedule)) {
                         throw ValidationException::withMessages(['publish' => 'A recipient is outside the selected barangays.']);
                     }
+                    $assigned = $senior->activeAssignments->contains('program_id', $schedule->program_id);
+                    if ($enrolledOnly && ! $assigned) {
+                        throw ValidationException::withMessages(['publish' => 'A recipient is no longer enrolled in this program.']);
+                    }
                     if ($schedule->program->benefit_code === Program::EXPANDED_CENTENARIANS) {
                         if ($this->centenarians->hasLegacyPayout($entry, $senior)) {
                             throw ValidationException::withMessages(['publish' => 'A recipient already has a payout for this milestone.']);
@@ -159,10 +163,6 @@ class BenefitScheduling
                     }
                     if ($schedule->program->benefit_code === Program::PROVINCIAL_CENTENARIAN && $this->centenarians->hasLegacyPayout($entry, $senior)) {
                         throw ValidationException::withMessages(['publish' => 'A recipient already has a payout for this milestone.']);
-                    }
-                    $assigned = $senior->activeAssignments->contains('program_id', $schedule->program_id);
-                    if ($enrolledOnly && ! $assigned) {
-                        throw ValidationException::withMessages(['publish' => 'A recipient is no longer enrolled in this program.']);
                     }
                     $this->assignments->ensurePensionAvailable($senior, $schedule->program);
                     if (! $assigned && (! in_array($schedule->program->benefit_code, Program::DECEMBER_PROGRAMS, true)
