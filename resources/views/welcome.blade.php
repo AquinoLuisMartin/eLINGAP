@@ -69,7 +69,7 @@
                             </div>
                             <div class="flex flex-1 flex-col justify-center p-6 text-center sm:p-8">
                                 <h2 class="text-2xl leading-snug font-semibold tracking-tight text-osca-ink">{{ match ($officeDetails['office_name'] ?? null) {
-                                    null, 'Office of the Senior Citizen Affairs' => 'office for senior citizen affairs',
+                                    null, 'Office of the Senior Citizen Affairs' => 'Office for Senior Citizen Affairs',
                                     default => $officeDetails['office_name'],
                                 } }}</h2>
                             </div>
