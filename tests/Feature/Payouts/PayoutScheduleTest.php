@@ -293,11 +293,16 @@ class PayoutScheduleTest extends TestCase
     #[TestWith(['CLOSED', 'Unclaimed', 16])]
     public function test_schedule_recipient_downloads_include_all_listed_rows_and_outcomes(string $status, string $outcome, int $recipientCount): void
     {
+        $this->travelTo('2026-12-18 08:00:00');
         $this->actingAs(User::factory()->create());
         $this->seed(BenefitProgramSeeder::class);
         $program = Program::where('benefit_code', 'december-assistance')->sole();
         $schedule = $this->schedule($program);
-        $schedule->update(['status' => $status, 'scheduled_at' => $status === 'APPROVED' ? now()->addDay() : now()]);
+        $schedule->update([
+            'status' => $status,
+            'scheduled_at' => $status === 'APPROVED' ? now()->addDay() : now(),
+            'ends_at' => $status === 'APPROVED' ? now()->addDay()->setHour(14) : null,
+        ]);
         $barangay = Barangay::create(['name' => 'Synthetic area', 'code' => 'EXPORT']);
         $assignedCount = $status === 'CLOSED' ? $recipientCount - 1 : $recipientCount;
         foreach (range(1, $recipientCount + 1) as $index) {
@@ -319,12 +324,13 @@ class PayoutScheduleTest extends TestCase
 
         $this->get(route('payout-schedules.manage', $schedule))->assertOk()->assertSee($pdfUrl)->assertSee($xlsxUrl)
             ->assertDontSeeHtml('<th scope="col">Action</th>');
-        $pdf = $this->get($pdfUrl)->assertDownload('payout-schedule-'.$schedule->id.'-recipients.pdf')->assertHeader('Content-Type', 'application/pdf');
+        $filename = 'December Assistance Program (60-89) - '.($status === 'APPROVED' ? '2026-12-19 8-00 AM to 2-00 PM' : '2026-12-18 8-00 AM');
+        $pdf = $this->get($pdfUrl)->assertDownload($filename.'.pdf')->assertHeader('Content-Type', 'application/pdf');
         $this->assertStringStartsWith('%PDF-', $pdf->getContent());
         preg_match('/\/Type \/Pages\s+\/Kids\s*\[[^\]]*\]\s*\/Count\s+(\d+)/s', $pdf->getContent(), $matches);
         $this->assertGreaterThanOrEqual((int) ceil($recipientCount / 35), (int) ($matches[1] ?? 0));
 
-        $xlsx = $this->get($xlsxUrl)->assertDownload('payout-schedule-'.$schedule->id.'-recipients.xlsx');
+        $xlsx = $this->get($xlsxUrl)->assertDownload($filename.'.xlsx');
         $path = tempnam(sys_get_temp_dir(), 'payout-xlsx-');
         try {
             file_put_contents($path, $xlsx->streamedContent());

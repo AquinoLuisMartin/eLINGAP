@@ -14,6 +14,7 @@ use App\Services\Reports\StaffReportSpreadsheet;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\Response;
@@ -80,7 +81,15 @@ class PayoutScheduleController extends Controller
             'filterLabels' => ['Schedule' => $benefitSchedule->reference_number, 'Program' => $benefitSchedule->program->name],
             'summary' => ['Payout window' => $benefitSchedule->payoutWindow(), 'Venue' => $benefitSchedule->location, 'Schedule status' => $benefitSchedule->workflowLabel()],
         ];
-        $filename = 'payout-schedule-'.$benefitSchedule->id.'-recipients.'.$format;
+        $programName = Str::of(Str::ascii($benefitSchedule->program->name))
+            ->replaceMatches('/[<>:"\/\\\\|?*%\x00-\x1F\x7F]/', ' ')->squish()->limit(120, '')->trim(' .')->toString();
+        $start = $benefitSchedule->scheduled_at;
+        $end = $benefitSchedule->ends_at;
+        $window = $start->format('Y-m-d g-i A');
+        if ($end !== null) {
+            $window .= ' to '.$end->format($start->isSameDay($end) ? 'g-i A' : 'Y-m-d g-i A');
+        }
+        $filename = ($programName ?: 'Payout program').' - '.$window.'.'.$format;
         $headers = ['Cache-Control' => 'private, no-store'];
         $download = $isPdf
             ? response($pdf->renderScheduleMasterlist($data), 200, $headers + ['Content-Type' => 'application/pdf', 'Content-Disposition' => 'attachment; filename="'.$filename.'"'])
