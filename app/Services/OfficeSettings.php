@@ -23,14 +23,4 @@ class OfficeSettings
 
         return $values;
     }
-
-    public function requireIdentity(): array
-    {
-        $values = $this->requireLocality();
-        if (blank($values['office_name']) || blank($values['organization_name'])) {
-            throw ValidationException::withMessages(['configuration' => 'Configure the office and organization names in System Configuration before printing a cancellation certificate.']);
-        }
-
-        return $values;
-    }
 }

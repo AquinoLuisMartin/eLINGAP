@@ -6,13 +6,19 @@
         body { font-family: DejaVu Sans, sans-serif; font-size: 11pt; line-height: 1.8; color: #111; }
         header, h1, .official { text-align: center; }
         h1 { font-size: 18pt; margin: 18mm 0 12mm; }
-        .seal { width: 22mm; height: 22mm; }
+        .logo { width: 22mm; }
         .official { margin-top: 22mm; }
         .signature { height: 15mm; max-width: 55mm; }
     </style>
 </head>
 <body>
-    <header>@if($seal)<img class="seal" src="{{ $seal }}" alt="Municipal seal">@endif<br>Republic of the Philippines<br>{{ implode(', ', [$officeDetails['municipality'], $officeDetails['province']]) }}<br>{{ $officeDetails['office_name'] }}</header>
+    @php($locality = implode(', ', array_filter([$officeDetails['municipality'], $officeDetails['province']], fn ($value) => filled($value))))
+    <header>
+        <img class="logo" src="{{ $logo }}" alt="eLINGAP logo"><br>
+        Republic of the Philippines
+        @if(filled($locality))<br>{{ $locality }}@endif
+        @if(filled($officeDetails['office_name']))<br>{{ $officeDetails['office_name'] }}@endif
+    </header>
     <h1>Certificate of Cancellation</h1>
     <p>Reference: SC-TRANSFER-{{ $transfer->id }}</p>
     <p>This certifies that the local senior citizen registration of <strong>{{ $transfer->senior_name }}</strong>@if($transfer->osca_id_number), OSCA ID No. <strong>{{ $transfer->osca_id_number }}</strong>@endif, was cancelled effective {{ $transfer->transferred_on->format('F j, Y') }} following a transfer of registration.</p>

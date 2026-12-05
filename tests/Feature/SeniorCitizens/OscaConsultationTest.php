@@ -366,13 +366,15 @@ class OscaConsultationTest extends TestCase
         $credential = app(IdCredential::class)->createForIssued($senior);
         app(BenefitAssignment::class)->assign($senior, $this->program());
 
-        $this->post(route('senior-citizens.transfers.store', $senior), $this->externalTransfer())->assertSessionHasNoErrors()->assertRedirect();
+        $this->post(route('senior-citizens.transfers.store', $senior), [...$this->externalTransfer(), 'reason' => 'Synthetic relocation'])->assertSessionHasNoErrors()->assertRedirect();
 
         $transfer = $senior->transfers()->sole();
         $this->assertSame('TRANSFERRED', $senior->fresh()->status->value);
-        $this->assertSame('Synthetic Requester', $transfer->requester_name);
+        $this->assertSame('SYNTHETIC REQUESTER', $transfer->requester_name);
+        $this->assertSame('CHILD', $transfer->requester_relationship);
+        $this->assertSame('SYNTHETIC RELOCATION', $transfer->reason);
         $this->assertSame('Synthetic street, Synthetic origin, Santa Maria, Bulacan', $transfer->previous_location);
-        $this->assertSame('Synthetic destination street, Synthetic destination barangay, Synthetic municipality, Synthetic province', $transfer->destination);
+        $this->assertSame('SYNTHETIC DESTINATION STREET, SYNTHETIC DESTINATION BARANGAY, SYNTHETIC MUNICIPALITY, SYNTHETIC PROVINCE', $transfer->destination);
         $this->assertSame($staff->id, $transfer->recorded_by);
         $this->assertSame('INACTIVE', Beneficiary::sole()->status);
         $this->assertFalse(app(IdCredential::class)->valid($credential->fresh()));
@@ -394,7 +396,7 @@ class OscaConsultationTest extends TestCase
 
         $this->assertSame('VERIFIED', $senior->fresh()->status->value);
         $this->assertSame($barangay->id, $senior->fresh()->barangay_id);
-        $this->assertSame('Synthetic final street', $senior->fresh()->address);
+        $this->assertSame('SYNTHETIC FINAL STREET', $senior->fresh()->address);
         $this->assertSame($senior->full_name, $first->requester_name);
         $this->assertSame('Synthetic street, Synthetic origin, Santa Maria, Bulacan', $first->fresh()->previous_location);
         $this->assertDatabaseCount('senior_citizen_transfers', 2);
@@ -403,6 +405,14 @@ class OscaConsultationTest extends TestCase
             ->assertSee('Synthetic street, Synthetic origin, Santa Maria, Bulacan');
         $this->assertSame(1, substr_count($response->getContent(), 'id="transfers"'));
         $this->assertSame(1, substr_count($response->getContent(), 'action="'.route('senior-citizens.transfers.store', $senior).'"'));
+
+        $document = new \DOMDocument;
+        $document->loadHTML($response->getContent(), LIBXML_NOERROR | LIBXML_NOWARNING);
+        $xpath = new \DOMXPath($document);
+        $formScope = $xpath->query('//form[@x-ref="transferForm"]/ancestor-or-self::*[@x-data][1]')->item(0);
+        $dialogScope = $xpath->query('//dialog[@x-ref="transferDialog"]/ancestor-or-self::*[@x-data][1]')->item(0);
+        $this->assertNotNull($formScope);
+        $this->assertSame($formScope, $dialogScope);
     }
 
     #[TestWith(['Synthetic street', 'Synthetic street, Synthetic origin, Santa Maria, Bulacan'])]
@@ -475,7 +485,7 @@ class OscaConsultationTest extends TestCase
     {
         $this->actingAs(User::factory()->create());
         $senior = $this->senior();
-        $unsafe = '<script>synthetic</script>';
+        $unsafe = '<SCRIPT>SYNTHETIC</SCRIPT>';
 
         $this->post(route('senior-citizens.transfers.store', $senior), [...$this->externalTransfer(), 'requester_name' => $unsafe, 'destination_address' => $unsafe])->assertSessionHasNoErrors();
 
@@ -609,10 +619,13 @@ class OscaConsultationTest extends TestCase
         $this->post(route('senior-citizens.transfers.store', $senior), $this->externalTransfer())->assertSessionHasNoErrors();
         $transfer = $senior->transfers()->sole();
         $senior->update(['first_name' => 'Changed']);
+        SystemConfiguration::query()->whereIn('key', ['office_name', 'organization_name', 'municipality', 'province'])->delete();
 
         $response = $this->post(route('senior-citizens.transfers.certificate', [$senior, $transfer->id]))->assertOk()->assertHeader('Content-Type', 'application/pdf')->assertHeader('Cache-Control', 'no-store, private');
 
         $this->assertStringStartsWith('%PDF-', $response->getContent());
+        [$logoWidth, $logoHeight] = getimagesize(public_path('images/eLINGAP.png'));
+        $this->assertMatchesRegularExpression("~/Subtype /Image\\s+/Width {$logoWidth}\\s+/Height {$logoHeight}\\b~", $response->getContent());
         $this->assertSame('Synthetic Applicant', $transfer->fresh()->senior_name);
         $this->assertDatabaseHas('audit_logs', ['action' => 'senior_citizen.cancellation_certificate_generated', 'auditable_id' => $senior->id]);
         $other = $this->senior();

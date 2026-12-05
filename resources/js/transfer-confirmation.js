@@ -1,5 +1,7 @@
-export default function transferConfirmation({ currentLocation, seniorName, municipality, province, timezone }) {
+export default function transferConfirmation({ currentLocation, seniorName, municipality, province, timezone, type, requester }) {
     return {
+        type,
+        requester,
         review: null,
         approved: false,
         submitting: false,

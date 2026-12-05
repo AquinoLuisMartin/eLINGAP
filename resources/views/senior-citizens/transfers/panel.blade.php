@@ -24,18 +24,26 @@
 </x-benefit-panel>
 @can('transfer', $seniorCitizen)
     @php($currentLocation = \App\Services\SeniorCitizens\TransferAddress::current($seniorCitizen->address, $seniorCitizen->barangay?->name, $officeDetails))
-    <x-benefit-panel class="p-4!" x-data="transferConfirmation({{ \Illuminate\Support\Js::from(['currentLocation' => $currentLocation, 'seniorName' => $seniorCitizen->full_name, 'municipality' => $officeDetails['municipality'], 'province' => $officeDetails['province'], 'timezone' => config('app.timezone')]) }})" @pageshow.window="resetSubmission()">
+    <x-benefit-panel class="p-4!" x-data="transferConfirmation({{ \Illuminate\Support\Js::from([
+        'currentLocation' => $currentLocation,
+        'seniorName' => $seniorCitizen->full_name,
+        'municipality' => $officeDetails['municipality'],
+        'province' => $officeDetails['province'],
+        'timezone' => config('app.timezone'),
+        'type' => old('type', 'INTERNAL'),
+        'requester' => old('requested_by', 'SELF'),
+    ]) }})" @pageshow.window="resetSubmission()">
         <h3 class="text-lg font-semibold">Record transfer</h3>
         <p class="mt-2 text-sm text-slate-500">An external transfer cancels the local registration and stops new benefit assignments, ID printing and QR validation. Existing history is retained.</p>
-        <form method="POST" action="{{ route('senior-citizens.transfers.store', $seniorCitizen) }}" x-ref="transferForm" @submit="reviewTransfer($event)" class="mt-4 flex flex-col gap-6" x-data="{ type: {{ \Illuminate\Support\Js::from(old('type', 'INTERNAL')) }}, requester: {{ \Illuminate\Support\Js::from(old('requested_by', 'SELF')) }} }">
+        <form method="POST" action="{{ route('senior-citizens.transfers.store', $seniorCitizen) }}" x-ref="transferForm" @submit="reviewTransfer($event)" class="mt-4 flex flex-col gap-6">
             @csrf
             <div class="grid gap-6 sm:grid-cols-2">
                 <div class="field-label"><label data-select-label>Transfer type</label><x-select label="Transfer type" name="type" x-model="type" required><option value="INTERNAL">Within the municipality</option><option value="EXTERNAL">Outside the municipality</option></x-select></div>
                 <div class="field-label"><label data-select-label>Requested by</label><x-select label="Requested by" name="requested_by" x-model="requester" required><option value="SELF">Senior citizen</option><option value="OTHER">Authorized person</option></x-select></div>
             </div>
             <div class="grid gap-6 sm:grid-cols-2" x-show="requester === 'OTHER'" x-cloak>
-                <label class="field-label">Requester name<input name="requester_name" value="{{ old('requester_name') }}" maxlength="180" :required="requester === 'OTHER'"></label>
-                <label class="field-label">Relationship to senior<input name="requester_relationship" value="{{ old('requester_relationship') }}" maxlength="100" :required="requester === 'OTHER'"></label>
+                <label class="field-label">Requester name<input name="requester_name" data-uppercase value="{{ old('requester_name') }}" maxlength="180" :required="requester === 'OTHER'"></label>
+                <label class="field-label">Relationship to senior<input name="requester_relationship" data-uppercase value="{{ old('requester_relationship') }}" maxlength="100" :required="requester === 'OTHER'"></label>
             </div>
             <p class="text-sm text-slate-500">Current location: {{ $currentLocation }}</p>
             <section aria-labelledby="transfer-destination-title" class="flex min-w-0 flex-col gap-6">
@@ -45,7 +53,7 @@
                 </div>
                 <div class="grid min-w-0 gap-6 md:grid-cols-3" x-show="type === 'EXTERNAL'" x-cloak>
                     @foreach (['destination_municipality' => 'Municipality / City', 'destination_province' => 'Province', 'destination_barangay' => 'Barangay'] as $field => $label)
-                        <label class="field-label min-w-0">{{ $label }}<input name="{{ $field }}" value="{{ old($field) }}" maxlength="100" :required="type === 'EXTERNAL'"></label>
+                        <label class="field-label min-w-0">{{ $label }}<input name="{{ $field }}" data-uppercase value="{{ old($field) }}" maxlength="100" :required="type === 'EXTERNAL'"></label>
                     @endforeach
                 </div>
                 <div class="min-w-0">
@@ -53,7 +61,7 @@
                     <p id="transfer-address-help" class="mt-1.5 flex items-start gap-1.5 text-[12px] leading-relaxed text-slate-500"><span aria-hidden="true" class="mt-0.5 shrink-0"><x-admin.icon name="info" size="14" /></span></p>
                 </div>
             </section>
-            <label class="field-label">Reason (optional)<textarea name="reason" maxlength="1000">{{ old('reason') }}</textarea></label>
+            <label class="field-label">Reason (optional)<textarea name="reason" data-uppercase maxlength="1000">{{ old('reason') }}</textarea></label>
             <div class="flex justify-end">
                 <button type="submit" class="primary-button" :disabled="submitting">Record transfer</button>
             </div>

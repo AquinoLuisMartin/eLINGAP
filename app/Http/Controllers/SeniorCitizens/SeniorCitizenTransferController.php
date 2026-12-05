@@ -6,7 +6,6 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\SeniorCitizens\StoreTransferRequest;
 use App\Models\SeniorCitizen;
 use App\Services\Benefits\BenefitAudit;
-use App\Services\OfficeSettings;
 use App\Services\SeniorCitizens\IdAssets;
 use App\Services\SeniorCitizens\IdOfficials;
 use App\Services\SeniorCitizens\SeniorTransfer;
@@ -26,21 +25,20 @@ class SeniorCitizenTransferController extends Controller
         return redirect()->route('senior-citizens.show', [$seniorCitizen, 'section' => 'transfers'])->with('status', 'Transfer recorded.');
     }
 
-    public function certificate(SeniorCitizen $seniorCitizen, int $transfer, IdOfficials $officials, IdAssets $assets, OfficeSettings $office): Response
+    public function certificate(SeniorCitizen $seniorCitizen, int $transfer, IdOfficials $officials, IdAssets $assets): Response
     {
         Gate::authorize('manageId', $seniorCitizen);
         $transfer = $seniorCitizen->transfers()->findOrFail($transfer);
         abort_unless($transfer->type === 'EXTERNAL', 422, 'Cancellation certificates apply only to external transfers.');
-        $office->requireIdentity();
         $settings = $officials->values();
         if (blank($settings['osca_head_name'] ?? null)) {
             throw ValidationException::withMessages(['officials' => 'Configure the OSCA Head before generating the certificate.']);
         }
-        $seal = $assets->municipalSealDataUri($settings['municipal_seal'] ?? null);
-        $signature = $assets->pathDataUri($settings['osca_head_signature'] ?? null);
-        if (! function_exists('imagecreatefrompng') && collect([$seal, $signature])->contains(fn ($image) => str_starts_with($image ?? '', 'data:image/png'))) {
-            throw ValidationException::withMessages(['officials' => 'Prepare official PNG images through the image editor, or enable PHP GD before generating the certificate.']);
+        if (! function_exists('imagecreatefrompng')) {
+            throw ValidationException::withMessages(['officials' => 'Enable PHP GD before generating the certificate.']);
         }
+        $logo = 'data:image/png;base64,'.base64_encode(file_get_contents(public_path('images/eLINGAP.png')));
+        $signature = $assets->pathDataUri($settings['osca_head_signature'] ?? null);
         $options = new Options;
         $options->setIsRemoteEnabled(false);
         $options->setIsPhpEnabled(false);
@@ -51,7 +49,7 @@ class SeniorCitizenTransferController extends Controller
         $pdf->setPaper('a4');
         $pdf->loadHtml(view('senior-citizens.transfers.certificate', [
             'transfer' => $transfer, 'officials' => $settings,
-            'seal' => $seal, 'signature' => $signature,
+            'logo' => $logo, 'signature' => $signature,
         ])->render());
         $pdf->render();
         BenefitAudit::record('senior_citizen.cancellation_certificate_generated', $seniorCitizen, ['transfer_id' => $transfer->id]);

@@ -10,6 +10,20 @@ use Illuminate\Validation\Validator;
 
 class StoreTransferRequest extends FormRequest
 {
+    protected function prepareForValidation(): void
+    {
+        $fields = [
+            'requester_name', 'requester_relationship', 'destination_municipality', 'destination_province',
+            'destination_barangay', 'destination_address', 'reason',
+        ];
+
+        foreach ($this->only($fields) as $field => $value) {
+            if (is_string($value)) {
+                $this->merge([$field => mb_strtoupper($value, 'UTF-8')]);
+            }
+        }
+    }
+
     public function authorize(): bool
     {
         return $this->user()?->can('transfer', $this->route('senior_citizen')) ?? false;
