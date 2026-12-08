@@ -11,7 +11,14 @@
     <label class="field-label" for="report-search">Search<input id="report-search" type="search" name="search" value="{{ request('search') }}" maxlength="100" placeholder="{{ $type === 'applications' ? 'OSCA ID, name or application reference' : 'OSCA ID or name' }}" class="mt-1 w-full rounded border p-2"></label>
     <div class="field-label"><label data-select-label>Barangay</label><x-select label="Barangay" name="barangay_id" class="mt-1 w-full"><option value="">All barangays</option>@foreach ($barangays as $barangay)<option value="{{ $barangay->id }}" @selected(request('barangay_id') == $barangay->id)>{{ $barangay->name }}</option>@endforeach</x-select></div>
     @if (in_array($type, ['masterlist', 'applications', 'payouts', 'archived']))
-        @php $statuses = match ($type) { 'masterlist' => \App\Enums\SeniorCitizenStatus::cases(), 'archived' => array_filter(\App\Enums\SeniorCitizenStatus::cases(), fn ($status) => in_array($status->value, ['DECEASED', 'ARCHIVED', 'TRANSFERRED'])), 'applications' => \App\Enums\ApplicationStatus::cases(), default => \App\Enums\PayoutStatus::cases() }; @endphp
+        @php
+            $statuses = match ($type) {
+                'masterlist' => [\App\Enums\SeniorCitizenStatus::Verified, \App\Enums\SeniorCitizenStatus::Deceased, \App\Enums\SeniorCitizenStatus::Transferred],
+                'archived' => array_filter(\App\Enums\SeniorCitizenStatus::cases(), fn ($status) => in_array($status->value, ['DECEASED', 'ARCHIVED', 'TRANSFERRED'])),
+                'applications' => \App\Enums\ApplicationStatus::cases(),
+                default => \App\Enums\PayoutStatus::cases(),
+            };
+        @endphp
         <div class="field-label"><label data-select-label>Status</label><x-select label="Status" name="status" class="mt-1 w-full"><option value="">All statuses</option>@if ($type === 'payouts')@foreach (\App\Services\Reports\PayoutRecords::STATUSES as $value => $label)@if ($value !== '')<option value="{{ $value }}" @selected(request('status') === $value)>{{ $label }}</option>@endif @endforeach @else @foreach ($statuses as $status)<option value="{{ $status->value }}" @selected(request('status') === $status->value)>{{ ucfirst(strtolower($status->value)) }}</option>@endforeach @endif</x-select></div>
     @endif
     @if ($type !== 'archived')<div class="field-label"><label data-select-label>Program</label><x-select label="Program" name="program_id" class="mt-1 w-full"><option value="">All programs</option>@foreach ($programs as $program)<option value="{{ $program->id }}" @selected(request('program_id') == $program->id)>{{ $program->name }}</option>@endforeach</x-select></div>@endif

@@ -61,8 +61,14 @@ class StaffReportTest extends TestCase
         }
         $this->actingAs(User::factory()->create());
 
-        $this->get(route('reports.workspace', ['type' => 'masterlist', 'status' => 'TRANSFERRED']))
+        $preview = $this->get(route('reports.workspace', ['type' => 'masterlist', 'status' => 'TRANSFERRED']))
             ->assertOk()->assertSee('>TRANSFERRED<', false)->assertDontSee('>VERIFIED<', false);
+        $document = new \DOMDocument;
+        @$document->loadHTML($preview->getContent());
+        $options = (new \DOMXPath($document))->query('//select[@name="status"]/option');
+        $this->assertSame(['' => 'All statuses', 'VERIFIED' => 'Verified', 'DECEASED' => 'Deceased', 'TRANSFERRED' => 'Transferred'],
+            collect($options)->mapWithKeys(fn ($option) => [$option->getAttribute('value') => trim($option->textContent)])->all());
+
         $export = $this->get(route('reports.export', ['type' => 'masterlist', 'status' => 'TRANSFERRED']))->assertOk();
 
         $this->assertStringContainsString(',TRANSFERRED,Synthetic,', $export->streamedContent());
