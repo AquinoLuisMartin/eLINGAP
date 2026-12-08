@@ -78,11 +78,23 @@ class AdminDashboardReport
             $buckets[$index]['released'] += (float) $row->released;
         }
 
-        $plans = BenefitEntitlement::query()->join('benefit_schedules', 'benefit_entitlements.benefit_schedule_id', '=', 'benefit_schedules.id')
+        $currentRoster = DB::table('benefit_entitlements')
+            ->selectRaw('benefit_schedule_id, amount')
+            ->whereNotNull('benefit_schedule_id')
+            ->whereNotExists(DB::table('benefit_schedule_recipients')->selectRaw('1')
+                ->whereColumn('benefit_schedule_recipients.benefit_schedule_id', 'benefit_entitlements.benefit_schedule_id')
+                ->whereColumn('benefit_schedule_recipients.benefit_entitlement_id', 'benefit_entitlements.id')
+                ->whereNotIn('outcome', ['SELECTED', 'EXCLUDED']));
+        $savedRoster = DB::table('benefit_schedule_recipients')
+            ->join('benefit_entitlements', 'benefit_entitlements.id', '=', 'benefit_schedule_recipients.benefit_entitlement_id')
+            ->whereNotIn('outcome', ['SELECTED', 'EXCLUDED'])
+            ->selectRaw('benefit_schedule_recipients.benefit_schedule_id, coalesce(benefit_schedule_recipients.allocated_amount, benefit_entitlements.amount) as amount');
+        $plans = DB::query()->fromSub($currentRoster->unionAll($savedRoster), 'payout_roster')
+            ->join('benefit_schedules', 'payout_roster.benefit_schedule_id', '=', 'benefit_schedules.id')
             ->whereIn('benefit_schedules.status', ['APPROVED', 'CLOSED'])
             ->whereBetween('benefit_schedules.scheduled_at', [now()->startOfYear(), now()->endOfYear()])
-            ->selectRaw('extract(month from benefit_schedules.scheduled_at at time zone ?)::integer as month, sum(benefit_entitlements.amount) as total', [config('app.timezone')])
-            ->groupBy('month')->toBase()->get();
+            ->selectRaw('extract(month from benefit_schedules.scheduled_at at time zone ?)::integer as month, sum(payout_roster.amount) as total', [config('app.timezone')])
+            ->groupBy('month')->get();
         $payments = BenefitPayment::query()->whereNull('reversed_at')
             ->whereBetween('paid_at', [now()->startOfYear(), now()->endOfYear()])
             ->selectRaw('extract(month from paid_at at time zone ?)::integer as month, sum(amount) as total', [config('app.timezone')])

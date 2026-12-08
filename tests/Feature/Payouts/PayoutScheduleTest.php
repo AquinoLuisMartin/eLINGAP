@@ -58,7 +58,7 @@ class PayoutScheduleTest extends TestCase
         $component->assertSee('Fixed program amount.')->assertDontSee('Funds available for this schedule (PHP)');
 
         $component->set('form.amount', '600')
-            ->set('form.location', 'Synthetic venue')->set('form.scheduled_at', '2026-12-10T12:00')
+            ->set('form.batch_name', 'Synthetic batch')->set('form.location', 'Synthetic venue')->set('form.scheduled_at', '2026-12-10T12:00')
             ->set('historicalClaimsChecked', true)->set('form.ends_at', '2026-12-10T17:00')->call('createSchedule')->assertHasNoErrors()
             ->assertSeeLivewire(SchedulePanel::class);
 
@@ -159,7 +159,7 @@ class PayoutScheduleTest extends TestCase
             ->assertOk()->assertDontSee('Assigned to Annual December Senior Assistance');
 
         Livewire::test(Workspace::class, ['initialProgramId' => (string) $program->id, 'payoutMode' => true])
-            ->set('form.location', 'Synthetic venue')->set('form.scheduled_at', '2026-12-10T12:00')
+            ->set('form.batch_name', 'Synthetic batch')->set('form.location', 'Synthetic venue')->set('form.scheduled_at', '2026-12-10T12:00')
             ->set('form.ends_at', '2026-12-10T17:00')->set('historicalClaimsChecked', true)
             ->set('form.barangay_ids', [$barangay->id])->call('createSchedule')->assertHasNoErrors();
 
@@ -178,7 +178,7 @@ class PayoutScheduleTest extends TestCase
             ->assertDontSee('wire:model="form.period_key"', false)->assertDontSee('wire:model="form.eligibility_on"', false)
             ->assertSee('Funding')->assertSet('form.period_key', '2026')
             ->assertSet('form.eligibility_on', '2026-10-29')
-            ->set('form.location', 'Synthetic venue')->set('form.scheduled_at', '2026-12-10T12:00')->set('historicalClaimsChecked', true)
+            ->set('form.batch_name', 'Synthetic batch')->set('form.location', 'Synthetic venue')->set('form.scheduled_at', '2026-12-10T12:00')->set('historicalClaimsChecked', true)
             ->set('form.ends_at', '2026-12-10T17:00')->call('createSchedule')->assertHasNoErrors();
 
         $schedule = BenefitSchedule::sole();
@@ -200,7 +200,7 @@ class PayoutScheduleTest extends TestCase
         Livewire::test(Workspace::class, ['initialProgramId' => 'other', 'payoutMode' => true])
             ->set('newProgram.name', 'Localized Social Pension')
             ->set('newProgram.agency', 'OSCA Santa Maria')
-            ->set('form.location', 'Synthetic payout venue')
+            ->set('form.batch_name', 'Synthetic batch')->set('form.location', 'Synthetic payout venue')
             ->set('form.amount', '750')
             ->set('historicalClaimsChecked', true)
             ->set('form.ends_at', '2026-12-10T17:00')->call('createSchedule')->assertHasNoErrors()
@@ -289,7 +289,7 @@ class PayoutScheduleTest extends TestCase
         $this->get(route('payout-schedules.create'))->assertRedirect(route('login'));
     }
 
-    #[TestWith(['APPROVED', 'Pending', 2100])]
+    #[TestWith(['APPROVED', 'Unclaimed', 2100])]
     #[TestWith(['CLOSED', 'Unclaimed', 16])]
     public function test_schedule_recipient_downloads_include_all_listed_rows_and_outcomes(string $status, string $outcome, int $recipientCount): void
     {
@@ -322,8 +322,11 @@ class PayoutScheduleTest extends TestCase
         $pdfUrl = route('payout-schedules.recipients.export', [$schedule, 'pdf']);
         $xlsxUrl = route('payout-schedules.recipients.export', [$schedule, 'xlsx']);
 
-        $this->get(route('payout-schedules.manage', $schedule))->assertOk()->assertSee($pdfUrl)->assertSee($xlsxUrl)
-            ->assertDontSeeHtml('<th scope="col">Action</th>');
+        $page = $this->get(route('payout-schedules.manage', $schedule))->assertOk()->assertSee($pdfUrl)->assertSee($xlsxUrl);
+        if ($status === 'CLOSED') {
+            $page->assertSeeInOrder(['OSCA ID', 'Senior Citizen Name', 'Barangay', 'Benefit Amount', 'Claim Status', 'Claimed By', 'Claim Date', 'Action'])
+                ->assertDontSee('Update Status');
+        }
         $filename = 'December Assistance Program (60-89) - '.($status === 'APPROVED' ? '2026-12-19 8-00 AM to 2-00 PM' : '2026-12-18 8-00 AM');
         $pdf = $this->get($pdfUrl)->assertDownload($filename.'.pdf')->assertHeader('Content-Type', 'application/pdf');
         $this->assertStringStartsWith('%PDF-', $pdf->getContent());
@@ -341,6 +344,8 @@ class PayoutScheduleTest extends TestCase
             $this->assertSame(sprintf('00-%04d', $recipientCount), $sheet->getCell('A'.$lastRow)->getValue());
             $this->assertSame('PHP 500.00', $sheet->getCell('E'.$lastRow)->getFormattedValue());
             $this->assertSame($outcome, $sheet->getCell('F'.$lastRow)->getValue());
+            $this->assertSame('Signature', $sheet->getCell('I1')->getValue());
+            $this->assertSame('Encoding timestamp', $sheet->getCell('L1')->getValue());
             $book->disconnectWorksheets();
         } finally {
             unlink($path);

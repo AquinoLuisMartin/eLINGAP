@@ -25,7 +25,8 @@ class BeneficiaryController extends Controller
 
         return view('programs.beneficiaries.index', [
             'program' => $program,
-            'beneficiaries' => $program->beneficiaries()->with('seniorCitizen.barangay')->latest('id')->paginate(15),
+            'beneficiaries' => $program->beneficiaries()->whereHas('seniorCitizen', fn ($query) => $query->withoutDeathDeclaration())
+                ->with('seniorCitizen.barangay')->latest('id')->paginate(15),
             'seniorCitizens' => $search ? SeniorCitizen::query()->where('status', 'VERIFIED')->whereNotNull('verified_at')->whereNotNull('id_generated_at')->whereNotNull('osca_id_number')->searchable($search)->orderBy('last_name')->limit(25)->get() : collect(),
         ]);
     }

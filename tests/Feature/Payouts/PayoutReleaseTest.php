@@ -31,6 +31,9 @@ class PayoutReleaseTest extends TestCase
         ])->assertSessionHasErrors('osca_id_checked');
 
         $payload = ['status' => 'RELEASED', 'claimant_type' => 'SELF', 'osca_id_checked' => '1'];
+        $payout->schedule->update(['status' => 'SCHEDULED']);
+        $this->patch(route('payouts.status.update', $payout), $payload)->assertConflict();
+        $this->patch(route('payout-schedules.legacy.start', $payout->schedule))->assertRedirect();
         $this->patch(route('payouts.status.update', $payout), $payload)->assertRedirect();
         $this->assertDatabaseHas('payouts', ['id' => $payout->id, 'status' => 'RELEASED', 'released_by' => $staff->id, 'claimant_type' => 'SELF']);
         $this->assertDatabaseHas('audit_logs', ['action' => 'payout.released', 'auditable_id' => $payout->id]);
@@ -89,16 +92,14 @@ class PayoutReleaseTest extends TestCase
         $this->assertSame('RELEASED', $payout->fresh()->status->value);
     }
 
-    public function test_admin_reversal_requires_reason_and_is_audited(): void
+    public function test_admin_cannot_reverse_a_legacy_confirmed_claim(): void
     {
         $payout = $this->payout();
         $payout->update(['status' => 'RELEASED', 'released_at' => now()]);
 
-        $this->actingAs($this->user('ADMIN'))->patch(route('payouts.reverse', $payout), ['reason' => ''])->assertRedirect();
+        $this->actingAs($this->user('ADMIN'))->patch(route('payouts.reverse', $payout), ['reason' => 'Synthetic correction'])->assertForbidden();
         $this->assertSame('RELEASED', $payout->fresh()->status->value);
-        $this->patch(route('payouts.reverse', $payout), ['reason' => 'Duplicate release'])->assertRedirect()->assertSessionHasNoErrors();
-        $this->assertSame('VOIDED', $payout->fresh()->status->value);
-        $this->assertDatabaseHas('audit_logs', ['action' => 'payout.reversed', 'auditable_id' => $payout->id]);
+        $this->assertDatabaseMissing('audit_logs', ['action' => 'payout.reversed', 'auditable_id' => $payout->id]);
     }
 
     public function test_legacy_schedule_submission_redirects_to_the_unified_workflow(): void
@@ -174,7 +175,7 @@ class PayoutReleaseTest extends TestCase
         $senior = SeniorCitizen::create(['barangay_id' => $barangay->id, 'first_name' => 'Maria', 'last_name' => 'Santos', 'birth_date' => '1948-01-01', 'sex' => 'FEMALE', 'address' => 'Poblacion', 'status' => 'VERIFIED']);
         $program = Program::where('benefit_code', 'local-social-pension')->sole();
         $program->update(['benefit_code' => null, 'status' => 'ACTIVE', 'budget' => 10000]);
-        $schedule = PayoutSchedule::create(['program_id' => $program->id, 'reference_number' => 'SCH-TEST-001', 'scheduled_on' => today(), 'amount' => 1000]);
+        $schedule = PayoutSchedule::create(['program_id' => $program->id, 'reference_number' => 'SCH-TEST-001', 'scheduled_on' => today(), 'amount' => 1000, 'status' => 'ONGOING']);
         Beneficiary::create(['program_id' => $program->id, 'senior_citizen_id' => $senior->id, 'enrolled_on' => today(), 'status' => 'ACTIVE']);
 
         return Payout::create(['payout_schedule_id' => $schedule->id, 'senior_citizen_id' => $senior->id, 'amount' => 1000, 'status' => 'PENDING']);

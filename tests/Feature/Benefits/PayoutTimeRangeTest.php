@@ -25,7 +25,7 @@ class PayoutTimeRangeTest extends TestCase
         $program = Program::where('benefit_code', 'december-assistance')->sole();
 
         Livewire::test(Workspace::class, ['initialProgramId' => (string) $program->id])
-            ->set('form.location', 'Synthetic venue')->set('historicalClaimsChecked', true)
+            ->set('form.batch_name', 'Synthetic batch')->set('form.location', 'Synthetic venue')->set('historicalClaimsChecked', true)
             ->set('form.scheduled_at', '2026-12-10T09:00')->set('form.ends_at', '2026-12-10T15:30')
             ->call('createSchedule')->assertHasNoErrors();
 
@@ -56,7 +56,7 @@ class PayoutTimeRangeTest extends TestCase
         $program = Program::where('benefit_code', 'december-assistance')->sole();
 
         Livewire::test(Workspace::class, ['initialProgramId' => (string) $program->id])
-            ->set('form.location', 'Synthetic venue')->set('historicalClaimsChecked', true)
+            ->set('form.batch_name', 'Synthetic batch')->set('form.location', 'Synthetic venue')->set('historicalClaimsChecked', true)
             ->set('form.scheduled_at', '2026-12-10T09:00')->set('form.ends_at', $end)
             ->call('createSchedule')->assertHasErrors('form.ends_at')
             ->assertSeeHtml('id="payout-end-time-error"')->assertSeeHtml('>'.e($message).'</p>');
@@ -73,7 +73,7 @@ class PayoutTimeRangeTest extends TestCase
         $program = Program::where('benefit_code', 'december-assistance')->sole();
 
         Livewire::test(Workspace::class, ['initialProgramId' => (string) $program->id])
-            ->set('form.location', 'Synthetic venue')->set('historicalClaimsChecked', true)
+            ->set('form.batch_name', 'Synthetic batch')->set('form.location', 'Synthetic venue')->set('historicalClaimsChecked', true)
             ->set('form.scheduled_at', '2026-12-10T00:00')->set('form.ends_at', '2026-12-10T12:00')
             ->call('createSchedule')->assertHasNoErrors();
 
@@ -94,7 +94,7 @@ class PayoutTimeRangeTest extends TestCase
         $program = Program::where('benefit_code', 'december-assistance')->sole();
 
         Livewire::test(Workspace::class, ['initialProgramId' => (string) $program->id])
-            ->set('form.location', 'Synthetic venue')->set('historicalClaimsChecked', true)
+            ->set('form.batch_name', 'Synthetic batch')->set('form.location', 'Synthetic venue')->set('historicalClaimsChecked', true)
             ->set('form.scheduled_at', '2026-12-10T'.$time)->set('form.ends_at', '2026-12-10T'.$time)
             ->call('createSchedule')->assertHasErrors(['form.scheduled_at' => 'date_format', 'form.ends_at' => 'date_format']);
 

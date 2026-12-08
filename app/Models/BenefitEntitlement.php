@@ -33,6 +33,11 @@ class BenefitEntitlement extends Model
         };
     }
 
+    public function payoutAmount(): ?string
+    {
+        return $this->historical_amount ?? $this->amount;
+    }
+
     public function seniorCitizen(): BelongsTo
     {
         return $this->belongsTo(SeniorCitizen::class);

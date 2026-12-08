@@ -2,10 +2,9 @@
 
 namespace App\Livewire\Benefits;
 
+use App\Models\Barangay;
 use App\Models\BenefitEntitlement;
 use App\Models\BenefitSchedule;
-use App\Services\Benefits\BenefitEligibility;
-use App\Services\Benefits\BenefitPayments;
 use App\Services\Benefits\BenefitRecipientPreparation;
 use App\Services\Benefits\BenefitScheduling;
 use App\Services\Benefits\BenefitSms;
@@ -26,23 +25,26 @@ class SchedulePanel extends Component
     #[Locked]
     public bool $smsOnly = false;
 
-    public string $reviewNote = '';
-
     public string $notice = '';
 
     public string $amount = '';
 
-    public string $claimant = 'SELF';
+    public string $search = '';
 
-    public bool $requirementsChecked = false;
+    public string $barangay = '';
 
-    public bool $groceriesReceived = false;
+    public string $claimStatus = '';
 
-    public bool $paymentConfirmed = false;
+    public array $edit = [];
 
-    public bool $identityChecked = false;
+    #[Locked]
+    public bool $editing = false;
 
-    public bool $authorizationChecked = false;
+    #[Locked]
+    public bool $finalizing = false;
+
+    #[Locked]
+    public ?array $reviewedSummary = null;
 
     public string $message = '';
 
@@ -82,11 +84,32 @@ class SchedulePanel extends Component
         return $entry;
     }
 
-    public function review(int $id, bool $include, BenefitScheduling $service): void
+    public function updated(string $field): void
     {
-        $this->validate(['reviewNote' => ['nullable', 'string', 'max:1000']]);
-        $service->review($this->entry($id), $include, $this->reviewNote);
-        $this->notice = $include ? 'Recipient checked and included.' : 'Benefit remains pending for a later schedule.';
+        if (in_array($field, ['search', 'barangay', 'claimStatus'], true)) {
+            $this->resetPage('recipientsPage');
+        }
+    }
+
+    public function editSchedule(): void
+    {
+        Gate::authorize('manage', BenefitSchedule::class);
+        $schedule = $this->schedule();
+        abort_unless($schedule->canEdit(), 409);
+        $this->edit = [
+            'batch_name' => $schedule->batch_name ?? '', 'location' => $schedule->location,
+            'scheduled_at' => $schedule->scheduled_at->format('Y-m-d\TH:i'),
+            'ends_at' => $schedule->ends_at?->format('Y-m-d\TH:i') ?? '', 'remarks' => $schedule->remarks ?? '',
+        ];
+        $this->editing = true;
+    }
+
+    public function saveSchedule(BenefitScheduling $service): void
+    {
+        $service->edit($this->schedule(), $this->edit);
+        $this->reset('editing', 'preview', 'smsApproved');
+        $this->message = app(BenefitSms::class)->template($this->schedule());
+        $this->notice = 'Payout schedule updated.';
     }
 
     public function publish(BenefitScheduling $service): void
@@ -98,6 +121,7 @@ class SchedulePanel extends Component
     public function start(BenefitScheduling $service): void
     {
         $service->start($this->schedule());
+        $this->reset('editing');
         $this->notice = 'Payout is ongoing. Staff can now record claims.';
     }
 
@@ -105,7 +129,7 @@ class SchedulePanel extends Component
     {
         $service->prepare($this->schedule());
         $this->resetPage('recipientsPage');
-        $this->notice = 'Recipient preparation requested. Review the list once preparation finishes.';
+        $this->notice = 'Recipient refresh requested.';
     }
 
     public function continuePreparation(BenefitRecipientPreparation $preparation): void
@@ -123,11 +147,27 @@ class SchedulePanel extends Component
         $this->notice = 'Payout amount saved. Existing recipient amounts were preserved.';
     }
 
+    public function reviewFinalization(): void
+    {
+        Gate::authorize('manage', BenefitSchedule::class);
+        $schedule = $this->schedule();
+        abort_unless($schedule->isOngoing(), 409);
+        $this->reset('closeConfirmed');
+        $this->reviewedSummary = $schedule->distributionSummary();
+        $this->finalizing = true;
+    }
+
+    public function cancelFinalization(): void
+    {
+        $this->reset('finalizing', 'closeConfirmed', 'reviewedSummary');
+    }
+
     public function close(BenefitScheduling $service): void
     {
-        $this->validate(['closeConfirmed' => ['accepted']], ['closeConfirmed.accepted' => 'Confirm that remaining pending benefits should be marked unclaimed.']);
-        $service->close($this->schedule());
-        session()->flash('status', 'Payout completed. Remaining pending benefits were marked unclaimed.');
+        abort_unless($this->finalizing, 409);
+        $this->validate(['closeConfirmed' => ['accepted']], ['closeConfirmed.accepted' => 'Confirm that the payout records reflect the actual distribution.']);
+        $service->close($this->schedule(), $this->closeConfirmed, $this->reviewedSummary);
+        session()->flash('status', 'Payout completed. Unclaimed benefits remain in the batch history.');
         $this->redirectRoute('payout-schedules.history');
     }
 
@@ -136,7 +176,7 @@ class SchedulePanel extends Component
         abort_unless($this->schedule()->status === 'CLOSED', 409);
         $this->validate(['targetSchedule' => ['required', 'integer', 'exists:benefit_schedules,id']]);
         $service->reschedule($this->entry($id), BenefitSchedule::findOrFail($this->targetSchedule));
-        $this->notice = 'Original entitlement moved to the new draft for review.';
+        $this->notice = 'Original entitlement moved to the new draft.';
     }
 
     #[On('payout-claimed')]
@@ -149,18 +189,6 @@ class SchedulePanel extends Component
     {
         $service->cancel($this->schedule());
         $this->notice = 'Draft cancelled. Entitlements remain pending.';
-    }
-
-    public function claim(int $id, BenefitPayments $service): void
-    {
-        $this->validate([
-            'claimant' => ['required', 'in:SELF,REPRESENTATIVE'],
-            'requirementsChecked' => ['boolean'], 'groceriesReceived' => ['boolean'], 'paymentConfirmed' => ['accepted'],
-            'identityChecked' => ['accepted'], 'authorizationChecked' => ['required_if:claimant,REPRESENTATIVE', 'accepted_if:claimant,REPRESENTATIVE'],
-        ]);
-        $service->claim($this->entry($id), ['claimant_type' => $this->claimant, 'identity_checked' => $this->identityChecked, 'authorization_checked' => $this->authorizationChecked, 'requirements_checked' => $this->requirementsChecked, 'groceries_received' => $this->groceriesReceived]);
-        $this->reset('paymentConfirmed', 'identityChecked', 'authorizationChecked', 'requirementsChecked', 'groceriesReceived');
-        $this->notice = 'Claim recorded successfully.';
     }
 
     public function previewSms(BenefitSms $service): void
@@ -179,21 +207,35 @@ class SchedulePanel extends Component
         $this->notice = $blast->recipient_count.' payout SMS messages queued. Failed sends remain available for staff retry.';
     }
 
-    public function render(BenefitEligibility $eligibility): View
+    public function render(): View
     {
         $schedule = $this->schedule();
+        $canEdit = ! $this->smsOnly && $schedule->canEdit() && Gate::allows('manage', BenefitSchedule::class);
+        $canReschedule = $schedule->status === 'CLOSED' && $schedule->program->status === 'ACTIVE'
+            && Gate::allows('manage', BenefitSchedule::class) && $schedule->entitlements()->where('status', 'UNCLAIMED')->exists();
         $entries = $schedule->listedEntitlements()
-            ->withExists('activePayoutNotifications as already_notified')
-            ->with(['payments' => fn ($query) => $query->where('benefit_schedule_id', $schedule->id)->select(['id', 'benefit_entitlement_id', 'reversed_at'])])
+            ->when(filled($this->search), fn ($query) => $query->whereHas('seniorCitizen', fn ($query) => $query->searchable(mb_substr(trim($this->search), 0, 100))))
+            ->when(ctype_digit($this->barangay), fn ($query) => $query->whereRelation('seniorCitizen', 'barangay_id', (int) $this->barangay))
+            ->when(in_array($this->claimStatus, ['CLAIMED', 'PENDING', 'UNCLAIMED'], true), fn ($query) => $query
+                ->whereHas('payments', fn ($query) => $query->where('benefit_schedule_id', $schedule->id)->whereNull('reversed_at'), $this->claimStatus === 'CLAIMED' ? '>=' : '<', 1))
+            ->when($this->claimStatus === 'PENDING' && $schedule->isPublished(), fn ($query) => $query->whereIn('status', ['PENDING', 'UNPAID']))
+            ->when($this->claimStatus === 'UNCLAIMED' && $schedule->isPublished(), fn ($query) => $query->where('status', 'UNCLAIMED'))
+            ->withExists(['payoutNotifications as already_notified' => fn ($query) => $query->whereRelation('blast', 'benefit_schedule_id', $schedule->id)])
+            ->with(['payments' => fn ($query) => $query->where('benefit_schedule_id', $schedule->id)->latest('id')])
             ->paginate(15, pageName: 'recipientsPage');
+        $summary = $schedule->distributionSummary();
+        $schedule->load(['creator', 'starter', 'closer']);
 
         return view('livewire.benefits.schedule-panel', [
             'schedule' => $schedule,
-            'requiresRecipientReview' => $eligibility->requiresRecipientReview($schedule),
             'entries' => $entries,
-            'recipientTotal' => $entries->total(),
-            'requiredFunds' => $schedule->entitlements()->sum('amount'),
-            'rescheduleTargets' => $schedule->status === 'CLOSED' && Gate::allows('manage', BenefitSchedule::class)
+            'recipientTotal' => $summary['total'],
+            'requiredFunds' => $summary['allocated'],
+            'summary' => $summary,
+            'canEdit' => $canEdit,
+            'canReschedule' => $canReschedule,
+            'barangays' => $this->smsOnly ? collect() : Barangay::query()->orderBy('name')->get(['id', 'name']),
+            'rescheduleTargets' => $canReschedule
                 ? BenefitSchedule::query()->where('program_id', $schedule->program_id)->where('status', 'DRAFT')->whereNull('preparation_token')
                     ->whereNull('preparation_failed_at')->orderBy('scheduled_at')->get(['id', 'reference_number', 'scheduled_at', 'ends_at'])
                 : collect(),

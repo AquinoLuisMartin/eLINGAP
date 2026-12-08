@@ -45,7 +45,8 @@ class SmsBlastController extends Controller
         $filters = $request->validate(['barangay_id' => ['nullable', 'integer', 'exists:barangays,id'], 'program_id' => ['nullable', 'integer', 'exists:programs,id'], 'benefit_schedule_id' => ['nullable', 'integer', 'exists:benefit_schedules,id']]);
         $page = [];
         if (! $request->expectsJson()) {
-            $payoutSchedules = BenefitSchedule::query()->with('program:id,name')->whereIn('status', ['DRAFT', 'APPROVED'])->orderByDesc('scheduled_at')->get();
+            $payoutSchedules = BenefitSchedule::query()->with('program:id,name')->whereIn('status', ['DRAFT', 'APPROVED'])
+                ->whereNull('started_at')->orderByDesc('scheduled_at')->get();
             $selectedPayout = null;
             if ($filters['benefit_schedule_id'] ?? null) {
                 Gate::authorize('manage', BenefitSchedule::class);
@@ -138,9 +139,10 @@ class SmsBlastController extends Controller
                 : null;
             $locked = SmsMessage::query()->with('seniorCitizen')->lockForUpdate()->findOrFail($message->id);
             abort_unless($locked->status === SmsStatus::Failed, 409, 'Only failed messages can be retried.');
-            abort_if($entitlement?->activePayoutNotifications()->exists(), 409, 'This beneficiary has already been notified for this payout period.');
             if ($entitlement) {
-                abort_unless(app(BenefitSms::class)->eligible($entitlement, $locked->blast?->benefit_schedule_id), 422, 'The payout recipient is no longer eligible for the original schedule.');
+                $scheduleId = $locked->blast?->benefit_schedule_id;
+                abort_if($entitlement->activePayoutNotifications()->whereRelation('blast', 'benefit_schedule_id', $scheduleId)->exists(), 409, 'This beneficiary has already been notified for this batch.');
+                abort_unless(app(BenefitSms::class)->eligible($entitlement, $scheduleId), 422, 'The payout recipient is no longer eligible for the original schedule.');
             }
             if (str_starts_with($locked->provider_message_id ?? '', 'MOCK-')
                 && ($locked->deliveryLogs()->latest('id')->first()?->response_payload['mock'] ?? false) === true) {

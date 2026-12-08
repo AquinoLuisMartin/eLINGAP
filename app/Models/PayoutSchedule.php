@@ -12,7 +12,7 @@ class PayoutSchedule extends Model
 {
     protected function casts(): array
     {
-        return ['scheduled_on' => 'date', 'amount' => 'decimal:2'];
+        return ['scheduled_on' => 'date', 'started_at' => 'datetime', 'closed_at' => 'datetime', 'amount' => 'decimal:2'];
     }
 
     public function program(): BelongsTo

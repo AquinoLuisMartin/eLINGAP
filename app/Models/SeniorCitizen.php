@@ -153,13 +153,19 @@ class SeniorCitizen extends Model
 
     public function activeAssignments(): HasMany
     {
-        return $this->beneficiaries()->where('status', 'ACTIVE');
+        return $this->beneficiaries()->where('status', 'ACTIVE')->whereHas('seniorCitizen', fn ($query) => $query->withoutDeathDeclaration());
+    }
+
+    #[Scope]
+    protected function withoutDeathDeclaration(Builder $query): Builder
+    {
+        return $query->where('status', '!=', SeniorCitizenStatus::Deceased)->whereNull('died_on')->whereNull('death_declared_at');
     }
 
     #[Scope]
     protected function onProgramMasterlist(Builder $query, int $programId): Builder
     {
-        return $query->where('status', 'VERIFIED')->whereNull('died_on')->whereNull('death_declared_at')
+        return $query->where('status', 'VERIFIED')->withoutDeathDeclaration()
             ->whereRelation('activeAssignments', 'program_id', $programId);
     }
 

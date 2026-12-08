@@ -25,7 +25,7 @@ class BenefitSms
 
         return ($heading === '' ? '' : $heading."\n\n")."Program: {$name}\nBenefit period: [PERIOD]\nAmount: PHP [AMOUNT]\nPayout: {$schedule->payoutWindow()}\nLocation: {$schedule->location}"
             .($schedule->requirements ? "\nRequirements: {$schedule->requirements}" : '')
-            .($schedule->allow_representative ? "\nAn authorized representative may claim." : "\nPersonal claiming only.");
+            ."\nAn authorized person may claim after documentary verification.";
     }
 
     public function eligible(?BenefitEntitlement $entry, ?int $scheduleId = null): bool
@@ -37,7 +37,7 @@ class BenefitSms
         if ($scheduleId !== null && $entry->benefit_schedule_id !== $scheduleId) {
             return false;
         }
-        if (! $entry->schedule?->isPublished() || $entry->schedule->pendingClaimStatus() !== $entry->status || $entry->schedule->program->status !== 'ACTIVE') {
+        if (! $entry->schedule?->isPublished() || ! $entry->schedule->claimIsPending($entry->status) || $entry->schedule->program->status !== 'ACTIVE') {
             return false;
         }
         $eligibility = app(BenefitEligibility::class);
@@ -46,12 +46,16 @@ class BenefitSms
 
         return $eligibility->barangayIsIncluded($entry->seniorCitizen, $entry->schedule)
             && $eligibility->mergedDecemberReason($entry->schedule, $entry->seniorCitizen, $entry) === null
-            && $eligibility->reason($entry->seniorCitizen, $rules, $on, $entry->milestone_age) === null;
+            && $eligibility->payoutReason($entry->seniorCitizen, $entry->schedule->program, $rules, $on, $entry->milestone_age) === null;
     }
 
     private function entries(BenefitSchedule $schedule, ?int $barangay): HasMany
     {
-        return $schedule->entitlements()->where('status', $schedule->pendingClaimStatus())->with(['seniorCitizen', 'schedule.program'])
+        $rules = app(BenefitEligibility::class)->rulesFor($schedule->program, $schedule->rule_snapshot);
+
+        return $schedule->entitlements()->whereIn('status', ['PENDING', 'UNPAID', 'UNCLAIMED'])->with(['seniorCitizen', 'schedule.program'])
+            ->when(isset($rules['document_type']) && ($rules['enrolled_only'] ?? false), fn ($query) => $query
+                ->with(['seniorCitizen.activeAssignments' => fn ($query) => $query->where('program_id', $schedule->program_id)]))
             ->when($barangay, fn ($query) => $query->whereHas('seniorCitizen', fn ($query) => $query->where('barangay_id', $barangay)));
     }
 
@@ -64,7 +68,7 @@ class BenefitSms
 
     private function reviewAudience(BenefitSchedule $schedule, string $message, ?int $barangay, bool $prepareMessages = false): array
     {
-        abort_unless($schedule->isPublished(), 422, 'Publish the payout before previewing its SMS.');
+        abort_unless($schedule->isPublished() && ! $schedule->isOngoing(), 422, 'New payout SMS announcements are available for scheduled batches.');
         $context = hash_init('sha256');
         hash_update($context, json_encode([$schedule->id, $schedule->updated_at, $message, $barangay]));
         $eligible = 0;
@@ -74,7 +78,8 @@ class BenefitSms
         $alreadyNotified = 0;
         $example = '';
         $messages = [];
-        $this->entries($schedule, $barangay)->withExists('activePayoutNotifications as already_notified')
+        $this->entries($schedule, $barangay)->withExists(['payoutNotifications as already_notified' => fn ($query) => $query
+            ->whereRelation('blast', 'benefit_schedule_id', $schedule->id)])
             ->withMax('payoutNotifications as last_payout_message_id', 'id')->chunkById(200, function ($entries) use (&$eligible, &$excluded, &$programEligible, &$missingMobile, &$alreadyNotified, &$example, &$messages, $context, $message, $prepareMessages): void {
                 foreach ($entries as $entry) {
                     if (! $this->eligible($entry)) {

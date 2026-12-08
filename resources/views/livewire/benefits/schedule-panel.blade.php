@@ -3,7 +3,9 @@
         <div>
             <p class="section-kicker">{{ $schedule->reference_number }} / {{ $schedule->workflowLabel() }}</p>
             <h3 class="mt-2 text-xl font-semibold">{{ $schedule->program->name }}</h3>
+            @if ($schedule->batch_name)<p class="font-medium">{{ $schedule->batch_name }}</p>@endif
             <p class="mt-1 text-sm text-slate-500">{{ $schedule->payoutWindow() }} / {{ $schedule->location }}</p>
+            @if ($schedule->remarks)<p class="mt-1 text-sm">{{ $schedule->remarks }}</p>@endif
         </div>
         <div class="text-right text-sm">
             <p>{{ number_format($recipientTotal) }} recipients</p>
@@ -20,7 +22,7 @@
 
     @if ($smsOnly)
         @can('manage', \App\Models\BenefitSchedule::class)
-            @if ($schedule->isPublished())
+            @if ($schedule->isPublished() && ! $schedule->isOngoing())
                 <div class="mt-6 grid items-start gap-5 border-t border-[var(--line)] pt-5 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
                     <div class="grid gap-3">
                         <label class="field-label" for="payout-sms-message">SMS announcement</label>
@@ -85,97 +87,181 @@
                 <p wire:poll.10s.visible class="my-3 text-sm" role="status">Preparing recipients...</p>
             @endcan
         @elseif ($schedule->status === 'DRAFT' && $schedule->preparation_failed_at)
-            <p class="field-error my-3" role="alert">Refresh the eligibility list before reviewing or publishing this draft.</p>
+            <p class="field-error my-3" role="alert">Refresh the eligibility list before publishing this draft.</p>
         @endif
         @can('manage', \App\Models\BenefitSchedule::class)
+            @if ($canEdit)
+                <div class="my-3"><button type="button" class="secondary-button" wire:click="editSchedule" wire:loading.attr="disabled">Edit Schedule</button></div>
+                @if ($editing)
+                    <form wire:submit="saveSchedule" class="my-4 grid gap-3 sm:grid-cols-2">
+                        <label class="field-label">Batch name<input wire:model="edit.batch_name" maxlength="100" required></label>
+                        <label class="field-label">Payout venue<input wire:model="edit.location" maxlength="250" required></label>
+                        <label class="field-label">Payout date and start time<input type="datetime-local" wire:model="edit.scheduled_at" required></label>
+                        <label class="field-label">Payout date and end time<input type="datetime-local" wire:model="edit.ends_at" required></label>
+                        <label class="field-label sm:col-span-2">Remarks (optional)<textarea wire:model="edit.remarks" maxlength="1500" rows="2"></textarea></label>
+                        <div><button type="submit" class="primary-button" wire:loading.attr="disabled">Save Schedule</button></div>
+                    </form>
+                @endif
+            @endif
             @if ($schedule->status === 'DRAFT')
                 <form wire:submit="fund" class="my-4 flex flex-wrap items-end gap-3">
                     <label class="field-label">Payout amount for recipients without one<input wire:model="amount" type="number" step="0.01" min="0.01"></label>
                     <button class="secondary-button" wire:loading.attr="disabled">Save payout amount</button>
                 </form>
-                @if ($requiresRecipientReview)
-                    <label class="field-label">Review or exclusion note<textarea wire:model="reviewNote" rows="2" maxlength="1000" placeholder="Required when excluding a recipient"></textarea></label>
-                @endif
                 <div class="my-4 flex flex-wrap gap-3">
                     <button type="button" class="secondary-button" wire:click="regenerate" wire:loading.attr="disabled">Refresh eligibility list</button>
-                    <button type="button" class="primary-button" wire:click="publish" data-confirm-title="Publish payout schedule?" data-confirm="Confirm the beneficiary list and payout amounts." data-confirm-label="Publish schedule" wire:loading.attr="disabled" @disabled($schedule->preparation_token || $schedule->preparation_failed_at || ! $recipientTotal)>Publish schedule</button>
+                    <button type="button" class="primary-button" wire:click="publish" data-confirm-title="Publish payout schedule?" data-confirm="Publish this schedule for its eligible recipients." data-confirm-label="Publish schedule" wire:loading.attr="disabled" @disabled($schedule->preparation_token || $schedule->preparation_failed_at || ! $recipientTotal)>Publish schedule</button>
                     <button type="button" class="secondary-button" wire:click="cancel" data-confirm-title="Cancel this draft?" data-confirm="Included benefits will be available for future schedules." data-confirm-label="Cancel draft" data-confirm-tone="danger" wire:loading.attr="disabled">Cancel draft</button>
                 </div>
-            @elseif ($schedule->isPublished())
+            @elseif ($schedule->isPublished() && ! $schedule->isOngoing())
                 <div class="my-4 flex flex-wrap items-center gap-3">
                     <a class="secondary-button" href="{{ route('sms.blasts.create', ['benefit_schedule_id' => $schedule->id]) }}">Send payout SMS</a>
-                    @unless ($schedule->isOngoing())
-                        <button type="button" class="primary-button" wire:click="start" wire:loading.attr="disabled" @disabled($schedule->scheduled_at->isFuture())>Start payout</button>
-                        @if ($schedule->scheduled_at->isFuture())<p class="text-sm text-slate-500">Available at the scheduled start time.</p>@endif
-                    @endunless
+                    <button type="button" class="primary-button" wire:click="start" wire:loading.attr="disabled" data-confirm-title="Start Payout?" data-confirm="Starting this payout allows claims to be recorded." data-confirm-label="Start Payout">Start Payout</button>
                 </div>
-                @if ($schedule->canProcess())
-                    <form wire:submit="close" class="my-4 flex flex-wrap items-center gap-3">
-                        <label class="flex items-center gap-2 text-sm"><input type="checkbox" wire:model="closeConfirmed" required> Mark remaining pending benefits as unclaimed.</label>
-                        <button type="submit" class="secondary-button" wire:loading.attr="disabled">Close payout</button>
-                    </form>
-                @endif
-            @elseif ($schedule->status === 'CLOSED' && $rescheduleTargets->isNotEmpty())
-                <div class="field-label my-4 max-w-lg"><label data-select-label>Reschedule unclaimed benefits</label><x-select label="Reschedule unclaimed benefits" wire:model="targetSchedule"><option value="">Select a draft for this program</option>@foreach ($rescheduleTargets as $target)<option value="{{ $target->id }}">{{ $target->reference_number }} / {{ $target->payoutWindow() }}</option>@endforeach</x-select></div>
+            @elseif ($schedule->isOngoing() && ! $finalizing)
+                <button type="button" class="primary-button my-4" wire:click="reviewFinalization" wire:loading.attr="disabled">Finalize Payout</button>
+            @elseif ($schedule->status === 'CLOSED' && $canReschedule)
+                <div class="my-4 flex flex-wrap items-end gap-3">
+                    @if ($rescheduleTargets->isNotEmpty())
+                        <div class="field-label max-w-lg"><label data-select-label>Reschedule Unclaimed</label><x-select label="Reschedule Unclaimed" wire:model="targetSchedule"><option value="">Select a draft for this program</option>@foreach ($rescheduleTargets as $target)<option value="{{ $target->id }}">{{ $target->reference_number }} / {{ $target->payoutWindow() }}</option>@endforeach</x-select></div>
+                    @endif
+                    <a class="secondary-button" href="{{ route('payout-schedules.create', ['program_id' => $schedule->program_id]) }}">Create reschedule draft</a>
+                </div>
             @endif
         @endcan
+        @if ($schedule->isPublished() || $schedule->status === 'CLOSED')
+            <section class="my-4 rounded-lg border border-[var(--line)] p-4" aria-label="Payout Summary">
+                <h4 class="font-semibold">{{ $finalizing ? 'Review distribution before finalizing' : 'Payout Summary' }}</h4>
+                <dl class="mt-3 grid grid-cols-2 gap-3 text-sm md:grid-cols-3">
+                    @foreach (['Total Beneficiaries' => 'total', 'Claimed Beneficiaries' => 'claimed', 'Unclaimed Beneficiaries' => 'unclaimed', 'Personal Claims' => 'personal', 'Authorized Representative Claims' => 'representative'] as $label => $key)
+                        <div><dt>{{ $label }}</dt><dd class="font-semibold">{{ number_format($summary[$key]) }}</dd></div>
+                    @endforeach
+                    @foreach (['Total Allocated Amount' => 'allocated', 'Total Distributed Amount' => 'distributed', 'Remaining Undistributed Amount' => 'undistributed'] as $label => $key)
+                        <div><dt>{{ $label }}</dt><dd class="font-semibold">{{ \App\Support\PhilippineCurrency::format($summary[$key]) }}</dd></div>
+                    @endforeach
+                    <div><dt>Distribution Progress</dt><dd class="font-semibold">{{ $summary['progress'] }}%</dd></div>
+                </dl>
+                @if ($finalizing && $schedule->isOngoing())
+                    <form wire:submit="close" class="mt-4 grid gap-3">
+                        <label class="flex items-start gap-2 text-sm"><input type="checkbox" wire:model.live="closeConfirmed" required><span><strong>Confirm Payout Completion</strong><br>I confirm that all recorded claim statuses and recipient information accurately reflect the actual distribution of benefits.</span></label>
+                        <div class="flex gap-2"><button type="button" class="secondary-button" wire:click="cancelFinalization">Cancel</button><button type="submit" class="primary-button" wire:loading.attr="disabled" @disabled(! $closeConfirmed)>Confirm Finalization</button></div>
+                    </form>
+                @endif
+            </section>
+            <dl class="my-3 grid gap-2 text-sm sm:grid-cols-3">
+                @foreach (['Created' => [$schedule->created_at, $schedule->creator], 'Started' => [$schedule->started_at, $schedule->starter], 'Completed' => [$schedule->closed_at, $schedule->closer]] as $label => [$timestamp, $staff])
+                    @if ($timestamp)<div><dt class="font-semibold">{{ $label }}</dt><dd>{{ $timestamp->format('M j, Y g:i A') }}<br>{{ $staff?->full_name ?? 'Staff not recorded' }}</dd></div>@endif
+                @endforeach
+            </dl>
+        @endif
         <p wire:loading class="my-3 text-sm" role="status">Updating schedule...</p>
         @if ($recipientTotal)
             <div class="mt-4 flex flex-wrap items-center gap-2">
-                <a class="secondary-button gap-2" href="{{ route('payout-schedules.recipients.export', [$schedule, 'pdf']) }}"><x-admin.icon name="file-text" size="16" /> Export PDF</a>
+                <a class="secondary-button gap-2" href="{{ route('payout-schedules.recipients.export', [$schedule, 'pdf']) }}"><x-admin.icon name="file-text" size="16" /> Print Beneficiary List</a>
                 <a class="secondary-button gap-2" href="{{ route('payout-schedules.recipients.export', [$schedule, 'xlsx']) }}"><x-admin.icon name="download" size="16" /> Export XLSX</a>
             </div>
         @endif
+        <div class="mt-4 grid gap-3 sm:grid-cols-3">
+            <label class="field-label">Search name or OSCA ID<input type="search" wire:model.live.debounce.300ms="search" maxlength="100"></label>
+            <div class="field-label">
+                <label data-select-label>Barangay</label>
+                <x-select label="Barangay" wire:model.live="barangay" searchable>
+                    <option value="">All barangays</option>
+                    @foreach ($barangays as $option)
+                        <option wire:key="schedule-barangay-{{ $option->id }}" value="{{ $option->id }}">{{ $option->name }}</option>
+                    @endforeach
+                </x-select>
+            </div>
+            @if ($schedule->isPublished() || $schedule->status === 'CLOSED')
+                <div class="field-label">
+                    <label data-select-label>Claim status</label>
+                    <x-select label="Claim status" wire:model.live="claimStatus">
+                        <option value="">All statuses</option>
+                        <option value="CLAIMED">Claimed</option>
+                        @if ($schedule->isPublished())
+                            <option value="PENDING">Pending</option>
+                        @endif
+                        <option value="UNCLAIMED">Unclaimed</option>
+                    </x-select>
+                </div>
+            @endif
+        </div>
         @php
             $canManageRecipients = auth()->user()->can('manage', \App\Models\BenefitSchedule::class);
-            $canReviewRecipients = $schedule->status === 'DRAFT' && $requiresRecipientReview && ! $schedule->preparation_token && ! $schedule->preparation_failed_at;
             $canClaimRecipients = $schedule->canProcess();
             $canRescheduleRecipients = $schedule->status === 'CLOSED' && $rescheduleTargets->isNotEmpty();
             $recipientActions = $entries->keyBy('id')->map(fn ($entry) => match (true) {
                 ! $canManageRecipients => null,
-                $canReviewRecipients => 'review',
                 $canClaimRecipients && $schedule->claimIsPending($entry->status) => 'claim',
                 $canRescheduleRecipients && $entry->status->value === 'UNCLAIMED' && $entry->benefit_schedule_id === $schedule->id => 'reschedule',
                 default => null,
             });
-            $showRecipientActions = $recipientActions->filter()->isNotEmpty() || $entries->contains(fn ($entry) => $entry->payments->isNotEmpty());
         @endphp
         <x-staff.table id="schedule-recipients" label="Schedule recipients" class="mt-4 scroll-mt-6">
-            <table><thead><tr><th scope="col">Senior / ID</th><th scope="col">Barangay</th><th scope="col">Original period</th><th scope="col">Amount</th><th scope="col">Status</th>@if ($showRecipientActions)<th scope="col">Action</th>@endif</tr></thead><tbody>
+            <table class="w-full xl:table-fixed max-lg:block max-lg:min-w-0! max-lg:[&_thead]:sr-only max-lg:[&_tbody]:block max-lg:[&_tr]:grid max-lg:[&_tr]:grid-cols-2 [&_td]:wrap-anywhere max-lg:[&_td]:block max-lg:[&_td]:min-w-0 max-lg:[&_td]:before:block max-lg:[&_td]:before:text-xs max-lg:[&_td]:before:font-medium max-lg:[&_td]:before:content-[attr(data-label)]">
+                <thead>
+                    <tr>
+                        <th scope="col" class="xl:w-[7%]">OSCA ID</th>
+                        <th scope="col" class="xl:w-[25%]">Senior Citizen Name</th>
+                        <th scope="col" class="xl:w-[12%]">Barangay</th>
+                        <th scope="col" class="xl:w-[10%]">Benefit Amount</th>
+                        <th scope="col" class="xl:w-[8%]">Claim Status</th>
+                        <th scope="col" class="xl:w-[12%]">Claimed By</th>
+                        <th scope="col" class="xl:w-[13%]">Claim Date</th>
+                        <th scope="col" class="xl:w-[13%]">Action</th>
+                    </tr>
+                </thead>
+                <tbody>
                 @forelse ($entries as $entry)
+                    @php($payment = $entry->payments->firstWhere('reversed_at', null))
                     <tr wire:key="schedule-entry-{{ $entry->id }}">
-                        <td><a href="{{ route('senior-citizens.show', $entry->seniorCitizen) }}" class="text-button">{{ $entry->seniorCitizen->full_name }}</a><p class="text-xs text-slate-500">{{ $entry->seniorCitizen->osca_id_number }}</p></td>
-                        <td>{{ $entry->seniorCitizen->barangay->name }}</td>
-                        <td>{{ $entry->period_key }}</td>
-                        <td>{{ $entry->amount === null ? 'Awaiting funds' : 'PHP '.number_format((float) $entry->amount, 2) }}</td>
-                        <td>
-                            {{ $entry->scheduleStatusLabel() }}
-                            @if ($schedule->status === 'DRAFT' && $requiresRecipientReview)<p class="text-xs text-slate-500">{{ $entry->reviewed_at ? 'Staff checked' : 'Needs staff review' }}</p>@endif
-                            @if ($entry->already_notified)<p class="text-xs text-slate-500">Already Notified</p>@endif
-                            @if ($entry->payments->whereNotNull('reversed_at')->isNotEmpty())<p class="text-xs text-slate-500">Reversed claim</p>@endif
+                        <td data-label="OSCA ID">{{ $entry->seniorCitizen->osca_id_number }}</td>
+                        <td data-label="Senior citizen"><a href="{{ route('senior-citizens.show', $entry->seniorCitizen) }}" class="text-button">{{ $entry->seniorCitizen->full_name }}</a></td>
+                        <td data-label="Barangay">{{ $entry->seniorCitizen->barangay->name }}</td>
+                        <td data-label="Benefit amount">{{ $entry->payoutAmount() === null ? 'Awaiting funds' : \App\Support\PhilippineCurrency::format($entry->payoutAmount()) }}</td>
+                        <td data-label="Claim status">
+                            <x-badge :status="match (true) {
+                                (bool) $payment, $entry->scheduleStatusLabel() === 'Claimed' => 'CLAIMED',
+                                $schedule->status === 'CLOSED', $entry->scheduleStatusLabel() === 'Unclaimed' => 'UNCLAIMED',
+                                default => 'PENDING',
+                            }" />
                         </td>
-                        @if ($showRecipientActions)
-                        <td>
-                            @if ($recipientActions[$entry->id] === 'review')
-                                <div class="flex gap-3"><button type="button" class="text-button" wire:click="review({{ $entry->id }}, true)" wire:loading.attr="disabled">Check and include</button><button type="button" class="text-button" wire:click="review({{ $entry->id }}, false)" wire:loading.attr="disabled">Exclude</button></div>
-                            @elseif ($recipientActions[$entry->id] === 'claim')
-                                <button type="button" class="primary-button" wire:click="$dispatch('view-payout', { source: 'benefit', payoutId: {{ $entry->id }} })">Record claim</button>
+                        <td data-label="Claimed by">{{ $payment?->claimant_name ?? '—' }}</td>
+                        <td data-label="Claim date">
+                            @if ($payment?->actual_claimed_at)
+                                {{ $payment->actual_claimed_at->format('M j, Y g:i A') }}
+                            @elseif ($payment?->created_at)
+                                <span class="text-sm">Recorded {{ $payment->created_at->format('M j, Y g:i A') }}</span>
+                            @else
+                                —
+                            @endif
+                        </td>
+                        <td data-label="Action">
+                            @if ($recipientActions[$entry->id] === 'claim' && ! $payment)
+                                <button type="button" class="secondary-button" wire:click="$dispatch('view-payout', { source: 'benefit', payoutId: {{ $entry->id }}, scheduleId: {{ $schedule->id }}, claim: true })">Update Status</button>
                             @elseif ($recipientActions[$entry->id] === 'reschedule')
                                 <button type="button" class="text-button" wire:click="reschedule({{ $entry->id }})" wire:loading.attr="disabled">Reschedule</button>
                             @endif
                             @if ($entry->payments->isNotEmpty())
-                                <button type="button" class="text-button" wire:click="$dispatch('view-payout', { source: 'benefit', payoutId: {{ $entry->id }} })">View claim history</button>
+                                <button type="button" class="text-button" wire:click="$dispatch('view-payout', { source: 'benefit', payoutId: {{ $entry->id }}, scheduleId: {{ $schedule->id }}, readOnly: true })">View Claim Details</button>
+                            @elseif (! $recipientActions[$entry->id] && ! $entry->already_notified)
+                                —
                             @endif
+                            @if ($entry->already_notified)<p class="mt-1 text-xs text-slate-500">Already Notified</p>@endif
+                            @if ($entry->payments->whereNotNull('reversed_at')->isNotEmpty())<p class="mt-1 text-xs text-slate-500">Reversed claim</p>@endif
                         </td>
-                        @endif
                     </tr>
                 @empty
-                    <tr><td colspan="{{ $showRecipientActions ? 6 : 5 }}">{{ match (true) { (bool) $schedule->preparation_token => 'Checking the Senior Masterlist…', (bool) $schedule->preparation_failed_at => 'Recipient list needs a refresh.', $schedule->status === 'DRAFT' => 'No eligible seniors were available for this program, period, and barangay selection.', default => 'No recipients are assigned to this schedule.' } }}</td></tr>
+                    <tr><td class="max-lg:col-span-2" colspan="8">{{ match (true) { (bool) $schedule->preparation_token => 'Checking the Senior Masterlist…', (bool) $schedule->preparation_failed_at => 'Recipient list needs a refresh.', $schedule->status === 'DRAFT' && ! $recipientTotal => 'No eligible seniors were available for this program, period, and barangay selection.', default => 'No beneficiaries match this view.' } }}</td></tr>
                 @endforelse
             </tbody></table>
         </x-staff.table>
         @if ($entries->hasPages())
-            {{ $entries->onEachSide(1)->links('components.pagination.livewire', ['label' => 'Schedule recipients pagination', 'scrollTarget' => 'schedule-recipients']) }}
+            {{ $entries->links('components.pagination.livewire', [
+                'label' => 'Schedule recipients pagination',
+                'scrollTarget' => 'schedule-recipients',
+                'compact' => true,
+            ]) }}
         @endif
         <livewire:payouts.details />
     @endif

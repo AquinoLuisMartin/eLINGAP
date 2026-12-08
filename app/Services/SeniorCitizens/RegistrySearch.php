@@ -40,7 +40,8 @@ class RegistrySearch
         ])
             ->when(filled(trim($filters['search'] ?? '')), fn ($query) => $query->searchable($filters['search'], $filters['search_by'] ?? 'all'))
             ->when($filters['barangay_id'] ?? null, fn ($query, $id) => $query->where('barangay_id', $id))
-            ->when($filters['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
+            ->when($filters['status'] ?? null, fn ($query, $status) => $query->where('status', $status),
+                fn ($query) => $query->withoutDeathDeclaration())
             ->when($filters['age'] ?? null, function ($query, $age) {
                 [$minimum, $maximum] = self::AGE_RANGES[$age];
                 $today = today()->toImmutable();

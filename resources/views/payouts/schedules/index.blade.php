@@ -22,7 +22,7 @@
                         <td>{{ $schedule->program->name }}</td>
                         <td>{{ $schedule->payoutWindow() }}<p class="text-xs text-slate-500">{{ $schedule->location }}</p></td>
                         <td><x-badge :status="$schedule->workflowLabel()" /></td>
-                        <td><a class="text-button" href="{{ route('payout-schedules.manage', ['benefitSchedule' => $schedule, ...($tab === 'processing' ? ['from' => 'processing'] : [])]) }}">{{ match ($schedule->workflowLabel()) { 'Draft' => 'Review schedule', 'Scheduled' => $tab === 'processing' ? 'Open for processing' : 'Open schedule', 'Ongoing' => 'Process payout', default => 'View schedule' } }}</a></td>
+                        <td><a class="text-button" href="{{ route('payout-schedules.manage', ['benefitSchedule' => $schedule, ...($tab === 'processing' ? ['from' => 'processing'] : [])]) }}">{{ match ($schedule->workflowLabel()) { 'Draft' => 'Review schedule', 'Scheduled' => $tab === 'processing' ? 'Start Payout' : 'View Details', 'Ongoing' => 'Continue Processing', default => 'View Details' } }}</a></td>
                     </tr>
                 @empty
                     <tr><td colspan="5">{{ match ($tab) { 'processing' => 'No published payouts to process.', 'history' => 'No completed or cancelled schedules.', default => 'No draft or scheduled payouts.' } }}</td></tr>

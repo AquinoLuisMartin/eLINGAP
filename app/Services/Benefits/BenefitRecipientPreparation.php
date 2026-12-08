@@ -69,9 +69,10 @@ class BenefitRecipientPreparation
             $candidates = SeniorCitizen::query()
                 ->where('status', 'VERIFIED')->whereNotNull('verified_at')->whereNotNull('id_generated_at')
                 ->whereNull('died_on')->whereNull('death_declared_at')
-                ->when($rules['enrolled_only'] ?? false, fn ($query) => $query->whereRelation('activeAssignments', 'program_id', $program->id))
+                ->when($rules['enrolled_only'] ?? false, fn ($query) => $query->onProgramMasterlist($program->id))
                 ->when(in_array($program->benefit_code, Program::DECEMBER_PROGRAMS, true), fn ($query) => $query
                     ->whereNotExists($this->eligibility->decemberClaims($schedule->period_key)->selectRaw('1')->whereColumn('senior_citizen_id', 'senior_citizens.id'))
+                    ->whereNotExists($this->eligibility->otherDecemberBatch($schedule->period_key, $schedule->id)->selectRaw('1')->whereColumn('senior_citizen_id', 'senior_citizens.id'))
                     ->whereNotExists($this->eligibility->legacyDecemberClaims($schedule->period_key)->selectRaw('1')->whereColumn('senior_citizen_id', 'senior_citizens.id')))
                 ->when($legacy, fn ($query) => $query->whereNotExists($legacy->selectRaw('1')->whereColumn('senior_citizen_id', 'senior_citizens.id')))
                 ->when($centenarianCandidates, fn ($query) => $query->whereIn('id', (clone $centenarianCandidates)->select('senior_citizens.id')))
@@ -86,6 +87,8 @@ class BenefitRecipientPreparation
                 ->where(fn ($query) => $query->whereIn('id', (clone $candidates)->select('senior_citizens.id'))
                     ->orWhereHas('benefitEntitlements', fn ($entries) => $entries->where('benefit_schedule_id', $scheduleId)->whereIn('period_key', $periodKeys)))
                 ->when($rules['local_resident'] ?? false, fn ($query) => $query->with('barangay'))
+                ->when(isset($rules['document_type']) && ($rules['enrolled_only'] ?? false), fn ($query) => $query
+                    ->with(['activeAssignments' => fn ($query) => $query->where('program_id', $program->id)]))
                 ->orderBy('id')->limit(100)->get();
             $eligible = $candidates->whereKey($seniors->modelKeys())->pluck('id')->flip();
             $centenarianAges = $centenarianCandidates?->whereKey($seniors->modelKeys())->get()->groupBy('id');
@@ -97,7 +100,7 @@ class BenefitRecipientPreparation
                         continue;
                     }
                     $on = $this->eligibility->periodDate($rules, $date, $period['key']);
-                    if ($this->eligibility->reason($senior, $rules, $on, $period['age'])) {
+                    if ($this->eligibility->payoutReason($senior, $program, $rules, $on, $period['age'])) {
                         continue;
                     }
                     $rows[$senior->id.':'.$period['key']] = [
@@ -123,14 +126,18 @@ class BenefitRecipientPreparation
                     ->whereIn('senior_citizen_id', array_column($rows, 'senior_citizen_id'))
                     ->whereIn('period_key', array_column($rows, 'period_key'))
                     ->whereNull('benefit_schedule_id')->where('status', 'PENDING')->whereDoesntHave('payments', fn ($query) => $query->whereNull('reversed_at'))
-                    ->whereNotIn('id', BenefitScheduleRecipient::query()->select('benefit_entitlement_id')->where('benefit_schedule_id', $scheduleId))
+                    ->whereNotIn('id', BenefitScheduleRecipient::query()->select('benefit_entitlement_id')
+                        ->where('benefit_schedule_id', $scheduleId)->where('outcome', '!=', 'EXCLUDED'))
                     ->orderBy('id')->lockForUpdate()->get();
                 $entries = $entries->filter(fn ($entry) => isset($rows[$entry->senior_citizen_id.':'.$entry->period_key]));
                 if ($entries->isNotEmpty()) {
+                    $excluded = $schedule->recipients()->where('outcome', 'EXCLUDED');
                     foreach (array_unique(array_column($rows, 'period_key')) as $periodKey) {
                         $row = collect($rows)->firstWhere('period_key', $periodKey);
                         BenefitEntitlement::query()->whereIn('id', $entries->modelKeys())->where('period_key', $periodKey)
-                            ->whereNull('reviewed_at')->whereDoesntHave('payments')->update([
+                            ->where(fn ($query) => $query->whereNull('reviewed_at')
+                                ->orWhereIn('id', (clone $excluded)->select('benefit_entitlement_id')))
+                            ->whereDoesntHave('payments')->update([
                                 'eligibility_on' => $row['eligibility_on'], 'rule_snapshot' => $snapshot, 'milestone_age' => $row['milestone_age'],
                             ]);
                         $amount = $row['amount'];
@@ -138,6 +145,7 @@ class BenefitRecipientPreparation
                             ->where(fn ($query) => $query->whereNull('amount')->when($rules['cadence'] === 'MILESTONE', fn ($query) => $query->orWhereNotIn('id', BenefitScheduleRecipient::query()->select('benefit_entitlement_id'))))
                             ->whereDoesntHave('payments')->update(['amount' => $amount]);
                     }
+                    $excluded->whereIn('benefit_entitlement_id', $entries->modelKeys())->delete();
                     BenefitEntitlement::query()->whereIn('id', $entries->modelKeys())->update([
                         'benefit_schedule_id' => $scheduleId, 'reviewed_at' => null, 'reviewed_by' => null, 'review_note' => null,
                     ]);

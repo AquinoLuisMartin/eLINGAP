@@ -16,6 +16,7 @@ use App\Livewire\Benefits\Workspace;
 use App\Livewire\Payouts\Details;
 use App\Models\AuditLog;
 use App\Models\Barangay;
+use App\Models\BenefitEntitlement;
 use App\Models\BenefitPayment;
 use App\Models\BenefitSchedule;
 use App\Models\PayoutSchedule;
@@ -336,7 +337,7 @@ class BenefitWorkflowTest extends TestCase
             $schedule = $this->schedule($code, ['period_key' => $period, 'available_funds' => '200000']);
             $entry = $schedule->entitlements()->sole();
             $this->publishAndStart($schedule);
-            app(BenefitPayments::class)->claim($entry->fresh(), ['claimant_type' => 'SELF', 'identity_checked' => true, 'external_reference' => 'SYNTHETIC-RECEIPT', 'groceries_received' => true]);
+            app(BenefitPayments::class)->claim($entry->fresh(), ['mode' => 'recorded', 'claimant_type' => 'SELF', 'receipt_confirmed' => true, 'external_reference' => 'SYNTHETIC-RECEIPT', 'groceries_received' => true]);
             $repeat = $this->schedule($code, ['period_key' => $period]);
             $this->assertSame(0, $repeat->entitlements()->count());
             $entry->seniorCitizen->activeAssignments()->update(['status' => 'INACTIVE']);
@@ -398,7 +399,7 @@ class BenefitWorkflowTest extends TestCase
         $schedule = $this->schedule(Program::EXPANDED_CENTENARIANS, ['period_key' => 'MILESTONES', 'barangay_ids' => [$senior->barangay_id]]);
         $entry = $schedule->entitlements()->sole();
         $this->publishAndStart($schedule);
-        app(BenefitPayments::class)->claim($entry->fresh(), ['claimant_type' => 'SELF', 'identity_checked' => true]);
+        app(BenefitPayments::class)->claim($entry->fresh(), ['mode' => 'recorded', 'claimant_type' => 'SELF', 'receipt_confirmed' => true]);
         $this->assertEqualsCanonicalizing([$pension->id, $program->id], $senior->activeAssignments()->pluck('program_id')->all());
         $this->assertSame(1, $this->schedule(Program::LOCAL_PENSION, ['period_key' => '2026-H2', 'barangay_ids' => [$senior->barangay_id]])->entitlements()->count());
         $this->assertSame(0, $this->schedule(Program::EXPANDED_CENTENARIANS, ['period_key' => 'MILESTONES', 'barangay_ids' => [$senior->barangay_id]])->entitlements()->count());
@@ -502,7 +503,13 @@ class BenefitWorkflowTest extends TestCase
         DB::table('sms_messages')->insert(['sms_template_id' => $template, 'benefit_entitlement_id' => $entry->id, 'recipient_number' => '+639000000000', 'message' => $legacyName]);
 
         $migration = require database_path('migrations/2026_11_29_142157_merge_lgu_cash_gifts_into_december_programs.php');
-        DB::transaction(fn () => $migration->up());
+        DB::transaction(function () use ($migration): void {
+            DB::statement('ALTER TABLE benefit_entitlements DISABLE TRIGGER protect_claimed_entitlement');
+            DB::statement('ALTER TABLE benefit_schedules DISABLE TRIGGER protect_completed_schedule');
+            $migration->up();
+            DB::statement('ALTER TABLE benefit_entitlements ENABLE TRIGGER protect_claimed_entitlement');
+            DB::statement('ALTER TABLE benefit_schedules ENABLE TRIGGER protect_completed_schedule');
+        });
 
         $this->assertDatabaseMissing('programs', ['id' => $source]);
         $this->assertSame($assignment->id, $eligible->beneficiaries()->sole()->id);
@@ -531,14 +538,14 @@ class BenefitWorkflowTest extends TestCase
         $this->assertDatabaseCount('beneficiaries', 0);
         $panel = Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])
             ->assertDontSee('Check and include')->assertDontSee('Review or exclusion note')->assertDontSee('Needs staff review')
-            ->assertDontSeeHtml('<th scope="col">Action</th>')->assertDontSee('Available funds');
+            ->assertDontSee('Include selected')->assertDontSee('Available funds');
         $panel->call('publish')->assertHasErrors('publish');
         $this->assertDatabaseEmpty('beneficiaries');
         $panel->set('amount', '500')->call('fund')->assertHasNoErrors();
         $panel->call('publish')->assertHasNoErrors();
         $this->assertSame('APPROVED', $schedule->fresh()->status);
         $this->assertDatabaseHas('beneficiaries', ['program_id' => $schedule->program_id, 'senior_citizen_id' => $schedule->entitlements()->sole()->senior_citizen_id, 'assigned_by' => auth()->id(), 'status' => 'ACTIVE']);
-        $this->assertSame(BenefitStatus::Pending, $schedule->entitlements()->sole()->status);
+        $this->assertSame(BenefitStatus::Unclaimed, $schedule->entitlements()->sole()->status);
         $this->assertNull($schedule->entitlements()->sole()->reviewed_at);
     }
 
@@ -562,13 +569,13 @@ class BenefitWorkflowTest extends TestCase
         $this->get(route('payouts.home'))->assertRedirect(route('payout-schedules.index'));
         $this->get(route('payout-schedules.index'))->assertSee($schedule->reference_number);
         $this->get(route('payout-schedules.processing'))->assertSee($schedule->reference_number);
-        $panel->set('paymentConfirmed', true)->set('identityChecked', true)->call('claim', $entries[0]->id)->assertStatus(422);
+        Livewire::test(Details::class)->call('open', 'benefit', $entries[0]->id)->assertViewHas('canClaim', false);
 
         $panel = Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])->call('start')->assertHasNoErrors()->assertSee('Ongoing');
         $this->get(route('payout-schedules.processing'))->assertSee($schedule->reference_number);
         Livewire::test(Details::class)->call('open', 'benefit', $entries[0]->id)->call('startClaim')
-            ->set('form.identity_checked', true)->call('reviewClaim')->call('confirmClaim')->assertSee('Claim recorded successfully.');
-        $panel->call('close')->assertHasErrors('closeConfirmed');
+            ->set('form.claimant_type', 'SELF')->set('form.receipt_confirmed', true)->call('confirmClaim')->assertSee('Claim recorded successfully.');
+        $panel->call('reviewFinalization')->call('close')->assertHasErrors('closeConfirmed');
         $panel->set('closeConfirmed', true)->call('close')->assertRedirect(route('payout-schedules.history'));
         $this->get(route('payout-schedules.history'))->assertSee($schedule->reference_number);
         $this->get(route('payout-schedules.processing'))->assertDontSee($schedule->reference_number);
@@ -586,7 +593,6 @@ class BenefitWorkflowTest extends TestCase
             $lastSenior = $this->senior();
         }
         $schedule = $this->schedule('december-assistance', ['available_funds' => '200000']);
-        $schedule->entitlements()->update(['reviewed_by' => auth()->id(), 'reviewed_at' => now()]);
         if ($invalidateLastRecipient) {
             $lastSenior->update(['status' => 'DECEASED']);
         }
@@ -606,7 +612,7 @@ class BenefitWorkflowTest extends TestCase
             app(BenefitScheduling::class)->publish($schedule);
 
             $this->assertSame('APPROVED', $schedule->fresh()->status);
-            $this->assertSame(201, $schedule->entitlements()->where('status', 'PENDING')->count());
+            $this->assertSame(201, $schedule->entitlements()->where('status', 'UNCLAIMED')->count());
             $this->assertDatabaseHas('audit_logs', ['action' => 'benefit.schedule_published', 'auditable_id' => $schedule->id]);
         }
     }
@@ -617,12 +623,12 @@ class BenefitWorkflowTest extends TestCase
         $schedule = $this->schedule();
         $entry = $schedule->entitlements()->sole();
         $this->publishAndStart($schedule);
-        Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])->call('claim', $entry->id)->assertHasErrors('paymentConfirmed');
-        Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])->set('paymentConfirmed', true)->set('identityChecked', true)->set('authorizationChecked', true)->call('claim', $entry->id)->assertHasNoErrors();
-        $payment = BenefitPayment::sole();
-        $this->assertStringStartsWith('PAY-', $payment->reference_number);
+        $modal = $this->claimForm($entry);
+        $modal->set('form.receipt_confirmed', false)->call('confirmClaim')->assertHasErrors('form.receipt_confirmed');
+        $modal->set('form.receipt_confirmed', true)->call('confirmClaim')->assertSee('Claim recorded successfully.');
+        $this->assertStringStartsWith('PAY-', BenefitPayment::sole()->reference_number);
         $this->assertSame(BenefitStatus::Claimed, $entry->fresh()->status);
-        Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])->set('paymentConfirmed', true)->set('identityChecked', true)->set('authorizationChecked', true)->call('claim', $entry->id)->assertStatus(409);
+        $modal->call('open', 'benefit', $entry->id)->assertViewHas('canClaim', false);
         $this->assertDatabaseCount('benefit_payments', 1);
     }
 
@@ -639,19 +645,19 @@ class BenefitWorkflowTest extends TestCase
         });
 
         try {
-            app(BenefitPayments::class)->claim($entry, ['claimant_type' => 'SELF', 'identity_checked' => true]);
+            app(BenefitPayments::class)->claim($entry, ['mode' => 'recorded', 'claimant_type' => 'SELF', 'receipt_confirmed' => true]);
             $this->fail('The claim must fail when its audit cannot be recorded.');
         } catch (RuntimeException $exception) {
             $this->assertSame('Synthetic audit storage failure', $exception->getMessage());
         }
 
         $this->assertDatabaseCount('benefit_payments', 0);
-        $this->assertSame(BenefitStatus::Pending, $entry->fresh()->status);
+        $this->assertSame(BenefitStatus::Unclaimed, $entry->fresh()->status);
         $this->assertNull($entry->fresh()->claimed_at);
         $this->assertDatabaseHas('benefit_schedule_recipients', [
             'benefit_schedule_id' => $schedule->id,
             'benefit_entitlement_id' => $entry->id,
-            'outcome' => 'PENDING',
+            'outcome' => 'UNCLAIMED',
         ]);
         $this->assertDatabaseMissing('audit_logs', ['action' => 'benefit.claimed']);
     }
@@ -662,7 +668,7 @@ class BenefitWorkflowTest extends TestCase
         $first = $this->schedule();
         $entry = $first->entitlements()->sole();
         $this->publishAndStart($first);
-        app(BenefitScheduling::class)->close($first);
+        app(BenefitScheduling::class)->close($first, true);
         $this->assertSame(BenefitStatus::Unclaimed, $entry->fresh()->status);
         $entry->program->update(['default_amount' => 900]);
         $second = $this->schedule('december-assistance', ['amount' => '900', 'period_key' => '2025']);
@@ -674,47 +680,117 @@ class BenefitWorkflowTest extends TestCase
         $this->assertDatabaseHas('benefit_schedule_recipients', ['benefit_schedule_id' => $first->id, 'benefit_entitlement_id' => $entry->id, 'outcome' => 'UNCLAIMED']);
     }
 
-    public function test_excluded_recipients_remain_pending_and_regeneration_does_not_undo_review(): void
+    public function test_refresh_restores_previously_excluded_recipients_who_are_still_eligible(): void
+    {
+        $senior = $this->senior(['tss_request' => 'Synthetic verified office request', 'tss_verified_at' => now()]);
+        $senior->beneficiaries()->create(['program_id' => $this->program(Program::TSS)->id, 'enrolled_on' => today(), 'status' => 'ACTIVE']);
+        $schedule = $this->schedule(Program::TSS, ['period_key' => '2026-REQUEST-1', 'amount' => '700']);
+        $entry = $schedule->entitlements()->sole();
+        $entry->update(['benefit_schedule_id' => null, 'reviewed_at' => now(), 'reviewed_by' => auth()->id(), 'eligibility_on' => today()->subDay()]);
+        $schedule->recipients()->create(['benefit_entitlement_id' => $entry->id, 'outcome' => 'EXCLUDED']);
+        app(BenefitScheduling::class)->prepare($schedule);
+        $this->assertSame(BenefitStatus::Pending, $entry->fresh()->status);
+        $this->assertSame($entry->id, $schedule->entitlements()->sole()->id);
+        $this->assertNull($entry->fresh()->reviewed_at);
+        $this->assertSame($schedule->eligibility_on->toDateString(), $entry->fresh()->eligibility_on->toDateString());
+        $this->assertDatabaseEmpty('benefit_schedule_recipients');
+        app(BenefitScheduling::class)->publish($schedule);
+        $this->assertSame('UNCLAIMED', $schedule->recipients()->sole()->outcome);
+    }
+
+    public function test_publishing_rejects_a_prepared_entitlement_with_an_existing_payment(): void
     {
         $this->senior();
         $schedule = $this->schedule();
         $entry = $schedule->entitlements()->sole();
-        app(BenefitScheduling::class)->review($entry, false, 'Awaiting downloaded funds');
-        app(BenefitScheduling::class)->prepare($schedule);
-        $this->assertNull($entry->fresh()->benefit_schedule_id);
-        $this->assertSame(BenefitStatus::Pending, $entry->fresh()->status);
-        $this->assertSame(0, $schedule->entitlements()->count());
+        $entry->payments()->create([
+            'benefit_schedule_id' => $schedule->id, 'reference_number' => 'SYN-EXISTING-PAYMENT', 'amount' => $entry->amount,
+            'claimant_type' => 'SELF', 'recorded_by' => auth()->id(), 'paid_at' => now(),
+        ]);
+
+        Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])
+            ->call('publish')->assertHasErrors('publish')->assertSee('A recipient has already been paid for this benefit.');
+        $this->assertSame('DRAFT', $schedule->fresh()->status);
+        $this->assertDatabaseEmpty('benefit_schedule_recipients');
     }
 
-    public function test_admin_reversal_preserves_original_payment_and_allows_audited_reclaim(): void
+    public function test_admin_cannot_reverse_a_confirmed_payment(): void
     {
         $this->senior();
         $schedule = $this->schedule();
         $this->publishAndStart($schedule);
-        $payment = app(BenefitPayments::class)->claim($schedule->entitlements()->sole(), ['claimant_type' => 'SELF', 'identity_checked' => true]);
-        $reference = $payment->reference_number;
-        $staff = auth()->user();
+        $payment = app(BenefitPayments::class)->claim($schedule->entitlements()->sole(), ['mode' => 'recorded', 'claimant_type' => 'SELF', 'receipt_confirmed' => true]);
         $this->actingAs(User::factory()->admin()->create());
-        app(BenefitPayments::class)->reverse($payment, 'Correcting an erroneous release');
-        $this->assertNotNull($payment->fresh()->reversed_at);
-        $this->assertSame($reference, $payment->fresh()->reference_number);
-        $this->assertDatabaseHas('audit_logs', ['action' => 'benefit.payment_reversed', 'auditable_id' => $payment->id]);
-        $this->actingAs($staff);
-        $replacement = app(BenefitPayments::class)->claim($schedule->entitlements()->sole(), ['claimant_type' => 'SELF', 'identity_checked' => true]);
-        $this->assertNotSame($reference, $replacement->reference_number);
-        $this->assertDatabaseCount('benefit_payments', 2);
+        Livewire::test(EntitlementReport::class)->call('reverse', $payment->id)->assertForbidden();
+        $this->assertNull($payment->fresh()->reversed_at);
+        $this->assertSame(BenefitStatus::Claimed, $payment->entitlement->status);
     }
 
     public function test_deceased_record_retains_entitlement_but_blocks_claims_and_payout_sms(): void
     {
         $senior = $this->senior();
         $schedule = $this->schedule();
-        $this->publishAndStart($schedule);
+        $this->publish($schedule);
         $senior->update(['status' => 'DECEASED', 'died_on' => today()]);
-        Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])->set('paymentConfirmed', true)->set('identityChecked', true)->set('authorizationChecked', true)->call('claim', $schedule->entitlements()->sole()->id)->assertHasErrors('claim');
         $this->assertSame(0, app(BenefitSms::class)->preview($schedule->fresh(), 'Program [PERIOD] PHP [AMOUNT]', null)['eligible']);
+        app(BenefitScheduling::class)->start($schedule);
+        $this->claimForm($schedule->entitlements()->sole())->call('confirmClaim')->assertHasErrors('form.claim');
         $this->assertDatabaseCount('benefit_entitlements', 1);
         $this->assertDatabaseCount('benefit_payments', 0);
+    }
+
+    public function test_death_declaration_ends_program_assignments_and_removes_unpaid_batch_recipients(): void
+    {
+        Storage::fake('local');
+        $verified = ['tss_request' => 'Synthetic verified office request', 'tss_verified_at' => now()];
+        $senior = $this->senior($verified);
+        $other = $this->senior($verified);
+        $program = $this->program(Program::TSS);
+        foreach ([$senior, $other] as $recipient) {
+            $recipient->beneficiaries()->create(['program_id' => $program->id, 'enrolled_on' => today(), 'status' => 'ACTIVE']);
+        }
+        $otherProgram = Program::create(['name' => 'Synthetic Custom Program', 'agency' => 'Synthetic Agency', 'status' => 'ACTIVE']);
+        app(BenefitAssignment::class)->assign($senior, $otherProgram);
+        $paidBatch = $this->schedule();
+        $this->publishAndStart($paidBatch);
+        $payment = app(BenefitPayments::class)->claim($paidBatch->entitlements()->where('senior_citizen_id', $senior->id)->sole(), [
+            'mode' => 'recorded', 'claimant_type' => 'SELF', 'receipt_confirmed' => true,
+        ]);
+        $ongoing = $this->schedule(Program::TSS, ['period_key' => '2026-REQUEST-1', 'amount' => '700']);
+        $this->publishAndStart($ongoing);
+        $held = $ongoing->entitlements()->where('senior_citizen_id', $senior->id)->sole();
+        app(BenefitPayments::class)->holdForRelease($held);
+        $draft = $this->schedule(Program::TSS, ['period_key' => '2026-REQUEST-2', 'amount' => '700']);
+        $draftEntry = $draft->entitlements()->where('senior_citizen_id', $senior->id)->sole();
+
+        $this->post(route('senior-citizens.death.store', $senior), [
+            'died_on' => today()->toDateString(), 'confirmation' => $senior->osca_id_number,
+        ])->assertSessionHasErrors('death_document');
+        $this->assertSame(3, $senior->activeAssignments()->count());
+        $this->assertNotNull($held->fresh()->release_held_by);
+
+        $this->post(route('senior-citizens.death.store', $senior), [
+            'died_on' => today()->toDateString(), 'confirmation' => $senior->osca_id_number,
+            'death_document' => UploadedFile::fake()->create('certificate.pdf', 10, 'application/pdf'),
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame(3, $senior->beneficiaries()->where('status', 'INACTIVE')->count());
+        $this->assertSame([$other->id], SeniorCitizen::query()->onProgramMasterlist($program->id)->pluck('id')->all());
+        $this->get(route('programs.beneficiaries.index', $otherProgram))->assertOk()->assertDontSee($senior->full_name);
+        $this->get(route('senior-citizens.index'))->assertOk()->assertDontSee($senior->osca_id_number);
+        $this->get(route('senior-citizens.index', ['status' => 'DECEASED']))->assertOk()
+            ->assertSee($senior->osca_id_number)->assertSee('None assigned');
+        $this->assertNull($held->fresh()->release_held_by);
+        $this->assertNull($draftEntry->fresh()->benefit_schedule_id);
+        Livewire::test(SchedulePanel::class, ['scheduleId' => $ongoing->id])
+            ->assertViewHas('recipientTotal', 1)->assertSee($other->osca_id_number)->assertDontSee($senior->osca_id_number);
+        Livewire::test(SchedulePanel::class, ['scheduleId' => $draft->id])
+            ->assertViewHas('recipientTotal', 1)->call('publish')->assertHasNoErrors();
+        app(BenefitScheduling::class)->close($ongoing, true, $ongoing->fresh()->distributionSummary());
+        $this->assertSame(1, $ongoing->fresh()->distributionSummary()['total']);
+        $this->assertSame('EXCLUDED', $ongoing->recipients()->where('benefit_entitlement_id', $held->id)->sole()->outcome);
+        $this->assertSame(BenefitStatus::Claimed, $payment->entitlement->status);
+        $this->assertSame(2, $paidBatch->fresh()->distributionSummary()['total']);
     }
 
     public function test_october_requires_a_verified_classification_and_an_assignment(): void
@@ -727,7 +803,7 @@ class BenefitWorkflowTest extends TestCase
         $schedule = $this->schedule('october-assistance', ['amount' => '300']);
         $this->assertSame([$eligible->id], $schedule->entitlements()->pluck('senior_citizen_id')->all());
         Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])
-            ->assertSee('Check and include')->call('publish')->assertHasErrors('publish');
+            ->call('publish')->assertHasNoErrors()->assertSee('Scheduled');
     }
 
     public function test_both_pension_programs_cover_separate_cycles(): void
@@ -745,13 +821,14 @@ class BenefitWorkflowTest extends TestCase
         $this->assertSame('500.00', $local->entitlements()->sole()->amount);
     }
 
-    public function test_expired_national_window_is_checked_again_at_release(): void
+    public function test_post_payout_encoding_uses_the_batch_date_for_milestone_eligibility(): void
     {
         $this->senior(['birth_date' => '1945-12-11']);
         $schedule = $this->schedule('national-milestones', ['period_key' => 'MILESTONES']);
         $this->publishAndStart($schedule);
         $this->travelTo(now()->setDate(2026, 12, 12));
-        Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])->set('paymentConfirmed', true)->set('identityChecked', true)->set('authorizationChecked', true)->call('claim', $schedule->entitlements()->sole()->id)->assertHasErrors('claim');
+        $this->claimForm($schedule->entitlements()->sole())->call('confirmClaim')->assertSee('Claim recorded successfully.');
+        $this->assertNull(BenefitPayment::sole()->actual_claimed_at);
     }
 
     public function test_sms_preview_is_scoped_uses_representative_contact_and_cannot_be_replayed(): void
@@ -761,7 +838,7 @@ class BenefitWorkflowTest extends TestCase
         $this->senior(['barangay_id' => $senior->barangay_id, 'contact_number' => null]);
         $this->senior();
         $schedule = $this->schedule('december-assistance', ['barangay_ids' => [$senior->barangay_id]]);
-        $this->publishAndStart($schedule);
+        $this->publish($schedule);
         $service = app(BenefitSms::class);
         $message = $service->template($schedule);
         $preview = $service->preview($schedule->fresh(), $message, $senior->barangay_id);
@@ -780,7 +857,7 @@ class BenefitWorkflowTest extends TestCase
         Queue::fake();
         $senior = $this->senior();
         $schedule = $this->schedule();
-        $this->publishAndStart($schedule);
+        $this->publish($schedule);
         $service = app(BenefitSms::class);
         $preview = $service->preview($schedule->fresh(), 'Benefit [PERIOD]', null);
         $senior->update(['contact_number' => '+639181234567']);
@@ -796,7 +873,7 @@ class BenefitWorkflowTest extends TestCase
         $first = $this->senior();
         $second = $this->senior();
         $schedule = $this->schedule();
-        $this->publishAndStart($schedule);
+        $this->publish($schedule);
         $sms = app(BenefitSms::class);
         $firstPreview = $sms->preview($schedule->fresh(), 'First payout notice', $first->barangay_id);
         $firstStaff = auth()->user();
@@ -829,7 +906,7 @@ class BenefitWorkflowTest extends TestCase
         foreach ([['december-assistance', '2026'], ['december-assistance', '2025'], ['october-assistance', '2026']] as [$code, $period]) {
             $payoutDate = $code === 'october-assistance' ? '2026-10-10 11:00:00' : '2026-12-10 11:00:00';
             $schedule = $this->schedule($code, ['period_key' => $period, 'amount' => 500, 'scheduled_at' => $payoutDate]);
-            $this->publishAndStart($schedule);
+            $this->publish($schedule);
             $preview = $sms->preview($schedule->fresh(), 'Payout [PERIOD]', null);
             $this->assertSame(1, $preview['eligible']);
             $this->assertSame(0, $preview['already_notified']);
@@ -888,26 +965,25 @@ class BenefitWorkflowTest extends TestCase
         $this->get(route('senior-citizens.document', [$senior, $document->id]))->assertRedirect(route('login'));
     }
 
-    public function test_representative_claiming_requires_recorded_proof_and_schedule_permission(): void
+    public function test_authorized_person_can_claim_on_an_existing_personal_only_batch_after_verification(): void
     {
-        $senior = $this->senior(['representative_name' => 'Synthetic Representative', 'representative_relationship' => 'Child', 'representative_contact' => '+639171234567']);
-        $schedule = $this->schedule('december-assistance', ['allow_representative' => true]);
+        $this->senior();
+        $schedule = $this->schedule('december-assistance', ['allow_representative' => false]);
         $this->publishAndStart($schedule);
-        Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])->set('claimant', 'REPRESENTATIVE')->set('paymentConfirmed', true)->set('identityChecked', true)->set('authorizationChecked', true)->call('claim', $schedule->entitlements()->sole()->id)->assertStatus(422);
-        $senior->documents()->create(['document_type' => 'AUTHORIZATION', 'path' => 'synthetic.pdf', 'original_name' => 'synthetic.pdf', 'mime_type' => 'application/pdf', 'size' => 1, 'uploaded_by' => auth()->id()]);
-        Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])->set('claimant', 'REPRESENTATIVE')->set('paymentConfirmed', true)->set('identityChecked', true)->set('authorizationChecked', true)->call('claim', $schedule->entitlements()->sole()->id)->assertHasNoErrors();
-        $this->assertDatabaseHas('benefit_payments', ['claimant_type' => 'REPRESENTATIVE']);
+        $this->claimForm($schedule->entitlements()->sole(), 'REPRESENTATIVE')->set('form.claimant_name', 'Synthetic Representative')
+            ->set('form.claimant_relationship', 'Child')->set('form.presented_id_type', 'Government ID')
+            ->assertSee('Authorized Person')->call('confirmClaim')->assertHasErrors('form.authorization_checked')
+            ->set('form.authorization_checked', true)->call('confirmClaim')->assertSee('Claim recorded successfully.');
+        $this->assertDatabaseHas('benefit_payments', ['claimant_type' => 'REPRESENTATIVE', 'authorization_verified' => true]);
     }
 
     #[TestWith(['requirements'])]
-    #[TestWith(['future'])]
     #[TestWith(['inactive'])]
     public function test_release_rechecks_schedule_requirements_date_and_program_status(string $case): void
     {
         $this->senior();
         $attributes = match ($case) {
             'requirements' => ['requirements' => 'Bring OSCA ID'],
-            'future' => ['scheduled_at' => now()->addDay()],
             default => [],
         };
         $schedule = $this->schedule('december-assistance', $attributes);
@@ -915,13 +991,11 @@ class BenefitWorkflowTest extends TestCase
         if ($case === 'inactive') {
             $schedule->program->update(['status' => 'INACTIVE']);
         }
-        $component = Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])->set('paymentConfirmed', true)->set('identityChecked', true)->set('authorizationChecked', true)->call('claim', $schedule->entitlements()->sole()->id);
-        if ($case === 'requirements') {
-            $component->assertHasErrors('claim');
-        } else {
-            $component->assertStatus(422);
-        }
-        $this->assertDatabaseCount('benefit_payments', 0);
+        $this->claimForm($schedule->entitlements()->sole())->call('confirmClaim')->assertSee(match ($case) {
+            'requirements' => 'Confirm the announced requirements',
+            default => 'The program is not active for the claim date.',
+        });
+        $this->assertDatabaseEmpty('benefit_payments');
     }
 
     public function test_provincial_tracking_requires_groceries_confirmation_without_a_payment_reference(): void
@@ -929,8 +1003,8 @@ class BenefitWorkflowTest extends TestCase
         $this->senior(['birth_date' => '1926-01-01']);
         $schedule = $this->schedule('provincial-centenarian', ['period_key' => 'MILESTONES']);
         $this->publishAndStart($schedule);
-        Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])->set('paymentConfirmed', true)->set('identityChecked', true)->set('authorizationChecked', true)->call('claim', $schedule->entitlements()->sole()->id)->assertHasErrors('claim')
-            ->set('groceriesReceived', true)->call('claim', $schedule->entitlements()->sole()->id)->assertHasNoErrors();
+        $this->claimForm($schedule->entitlements()->sole())->call('confirmClaim')->assertHasErrors('form.claim')
+            ->set('form.groceries_received', true)->call('confirmClaim')->assertSee('Claim recorded successfully.');
         $this->assertDatabaseHas('benefit_payments', ['external_reference' => null, 'groceries_received' => true]);
     }
 
@@ -944,6 +1018,72 @@ class BenefitWorkflowTest extends TestCase
         app(BenefitAssignment::class)->assign($senior, $this->program(Program::TSS));
         app(BenefitScheduling::class)->prepare($schedule);
         $this->assertSame(1, $schedule->entitlements()->count());
+    }
+
+    #[TestWith([Program::TSS, '2026-REQUEST-1'])]
+    #[TestWith([Program::NATIONAL_PENSION, '2026-Q4'])]
+    public function test_payout_automatically_includes_and_publishes_eligible_masterlist_enrollments(string $code, string $period): void
+    {
+        $program = $this->program($code);
+        $senior = $this->senior(['tss_request' => 'Synthetic verified office request', 'tss_verified_at' => now()]);
+        $unenrolled = $this->senior(['tss_request' => 'Synthetic verified office request', 'tss_verified_at' => now()]);
+        $senior->beneficiaries()->create(['program_id' => $program->id, 'enrolled_on' => today(), 'status' => 'ACTIVE']);
+        $unenrolled->beneficiaries()->create(['program_id' => $program->id, 'enrolled_on' => today(), 'status' => 'INACTIVE']);
+        if ($code === Program::TSS) {
+            $this->senior()->beneficiaries()->create(['program_id' => $program->id, 'enrolled_on' => today(), 'status' => 'ACTIVE']);
+        }
+
+        $schedule = $this->schedule($code, ['period_key' => $period, 'amount' => '700']);
+        $this->assertSame([$senior->id], $schedule->entitlements()->pluck('senior_citizen_id')->all());
+        $this->assertFalse($senior->documents()->exists());
+        Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])
+            ->assertViewHas('recipientTotal', 1)
+            ->assertDontSee('Include selected')->assertDontSee('Exclude selected')->assertDontSee('Needs staff review')
+            ->call('publish')->assertHasNoErrors()->assertSee('Scheduled');
+        $entry = $schedule->entitlements()->sole();
+        $this->assertNull($entry->reviewed_at);
+        $this->assertDatabaseHas('benefit_schedule_recipients', [
+            'benefit_schedule_id' => $schedule->id, 'benefit_entitlement_id' => $entry->id,
+            'outcome' => 'UNCLAIMED', 'allocated_amount' => '700.00',
+        ]);
+        $this->assertSame(1, app(BenefitSms::class)->preview($schedule->fresh(), 'Payout [PERIOD]', null)['eligible']);
+        app(BenefitScheduling::class)->start($schedule);
+
+        Livewire::test(Details::class)->call('open', 'benefit', $entry->id)->assertViewHas('canClaim', true);
+        $payment = app(BenefitPayments::class)->claim($entry, [
+            'mode' => 'recorded', 'claimant_type' => 'SELF', 'receipt_confirmed' => true,
+        ]);
+        $this->assertSame('700.00', $payment->amount);
+    }
+
+    #[TestWith(['inactive', 'A recipient is no longer enrolled in this program.'])]
+    #[TestWith(['unverified', 'An office request and TSS record verification are required.'])]
+    public function test_publishing_rechecks_tss_masterlist_eligibility(string $change, string $reason): void
+    {
+        $program = $this->program(Program::TSS);
+        $verified = ['tss_request' => 'Synthetic verified office request', 'tss_verified_at' => now()];
+        $senior = $this->senior($verified);
+        $invalidated = $this->senior($verified);
+        foreach ([$senior, $invalidated] as $enrolled) {
+            $enrolled->documents()->create(['document_type' => 'TSS_MEDICAL', 'path' => 'synthetic-medical.pdf', 'original_name' => 'synthetic-medical.pdf', 'mime_type' => 'application/pdf', 'size' => 100, 'uploaded_by' => auth()->id()]);
+            app(BenefitAssignment::class)->assign($enrolled, $program);
+        }
+        $schedule = $this->schedule(Program::TSS, ['period_key' => '2026-REQUEST-1', 'amount' => '700']);
+        $this->assertSame(2, $schedule->entitlements()->count());
+
+        if ($change === 'inactive') {
+            $invalidated->beneficiaries()->where('program_id', $program->id)->update(['status' => 'INACTIVE']);
+        } else {
+            $invalidated->forceFill(['tss_verified_at' => null])->save();
+        }
+
+        $panel = Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])
+            ->call('publish')->assertHasErrors('publish')->assertSee($reason);
+        $this->assertSame('DRAFT', $schedule->fresh()->status);
+        $this->assertDatabaseEmpty('benefit_schedule_recipients');
+        $panel->call('regenerate')->assertViewHas('recipientTotal', 1)
+            ->call('publish')->assertHasNoErrors()->assertSee('Scheduled');
+        $this->assertSame($senior->id, $schedule->entitlements()->sole()->senior_citizen_id);
     }
 
     public function test_existing_amount_survives_rule_changes_and_approved_funding_is_immutable(): void
@@ -965,9 +1105,9 @@ class BenefitWorkflowTest extends TestCase
         $this->publishAndStart($schedule);
         $entry = $schedule->entitlements()->sole();
         $other = $this->schedule('december-assistance', ['barangay_ids' => [$senior->barangay_id]]);
-        Livewire::test(SchedulePanel::class, ['scheduleId' => $other->id])->set('paymentConfirmed', true)->set('identityChecked', true)->set('authorizationChecked', true)->call('claim', $entry->id)->assertNotFound();
-        $payment = app(BenefitPayments::class)->claim($entry, ['claimant_type' => 'SELF', 'identity_checked' => true]);
-        Livewire::test(EntitlementReport::class)->set('reason', 'Erroneous recorded payment')->call('reverse', $payment->id)->assertForbidden();
+        Livewire::test(Details::class)->call('open', 'benefit', $entry->id, $other->id)->assertNotFound();
+        $payment = app(BenefitPayments::class)->claim($entry, ['mode' => 'recorded', 'claimant_type' => 'SELF', 'receipt_confirmed' => true]);
+        Livewire::test(EntitlementReport::class)->call('reverse', $payment->id)->assertForbidden();
         $this->assertNull($payment->fresh()->reversed_at);
     }
 
@@ -976,14 +1116,14 @@ class BenefitWorkflowTest extends TestCase
         $this->senior();
         $schedule = $this->schedule();
         $this->publishAndStart($schedule);
-        $payment = app(BenefitPayments::class)->claim($schedule->entitlements()->sole(), ['claimant_type' => 'SELF', 'identity_checked' => true]);
+        $payment = app(BenefitPayments::class)->claim($schedule->entitlements()->sole(), ['mode' => 'recorded', 'claimant_type' => 'SELF', 'receipt_confirmed' => true]);
         $report = app(AdminDashboardReport::class);
         $this->assertSame(500.0, $report->distribution('Monthly')['released']);
         $this->assertSame(500.0, $report->distribution('Quarterly')['planned']);
         $this->actingAs(User::factory()->admin()->create());
         Livewire::test(Dashboard::class)->call('navigate', 'programs')->set('search', $schedule->program->name)->assertSee('PHP 500.00 released');
-        app(BenefitPayments::class)->reverse($payment, 'Erroneously confirmed payment');
-        $this->assertSame(0.0, $report->distribution('Monthly')['released']);
+        $payment->replicate()->fill(['reference_number' => 'HISTORICAL-REVERSED', 'amount' => '750.00', 'reversed_at' => now()])->save();
+        $this->assertSame(500.0, $report->distribution('Monthly')['released']);
     }
 
     public function test_deceased_identity_cannot_be_registered_again(): void
@@ -1056,7 +1196,7 @@ class BenefitWorkflowTest extends TestCase
         $component = Livewire::test(Workspace::class)
             ->assertSee('December Assistance Program (60–89) (Upcoming)')
             ->set('form.program_id', (string) $program->id)
-            ->set('form.location', 'Synthetic payout venue')->set('form.ends_at', '2026-12-10T17:00')
+            ->set('form.batch_name', 'Synthetic batch')->set('form.location', 'Synthetic payout venue')->set('form.ends_at', '2026-12-10T17:00')
             ->call('createSchedule')->assertHasErrors('historicalClaimsChecked');
 
         $this->assertSame('UPCOMING', $program->fresh()->status);
@@ -1084,7 +1224,7 @@ class BenefitWorkflowTest extends TestCase
             ->set('newProgram.government_level', 'PROVINCIAL')
             ->set('newProgram.cadence', 'QUARTERLY')
             ->assertSet('form.period_key', '2026-Q4')
-            ->set('form.location', 'Synthetic payout venue')->set('form.ends_at', '2026-12-10T17:00')
+            ->set('form.batch_name', 'Synthetic batch')->set('form.location', 'Synthetic payout venue')->set('form.ends_at', '2026-12-10T17:00')
             ->set('form.amount', '250')
             ->set('historicalClaimsChecked', true)
             ->call('createSchedule')->assertHasNoErrors();
@@ -1105,7 +1245,7 @@ class BenefitWorkflowTest extends TestCase
             ->set('form.program_id', (string) $program->id)
             ->assertSet('form.amount', '250.00')
             ->assertSet('form.period_key', '2026-Q4')
-            ->set('form.location', 'Synthetic second venue')->set('form.ends_at', '2026-12-10T17:00')
+            ->set('form.batch_name', 'Synthetic batch')->set('form.location', 'Synthetic second venue')->set('form.ends_at', '2026-12-10T17:00')
             ->call('createSchedule')->assertHasNoErrors();
 
         $this->assertDatabaseCount('programs', 10);
@@ -1116,7 +1256,7 @@ class BenefitWorkflowTest extends TestCase
     {
         $component = Livewire::test(Workspace::class)
             ->set('form.program_id', 'other')
-            ->set('form.location', 'Synthetic payout venue')->set('form.ends_at', '2026-12-10T17:00')
+            ->set('form.batch_name', 'Synthetic batch')->set('form.location', 'Synthetic payout venue')->set('form.ends_at', '2026-12-10T17:00')
             ->set('newProgram.government_level', 'INVALID')
             ->call('createSchedule')->assertHasErrors(['newProgram.name', 'newProgram.government_level']);
 
@@ -1133,7 +1273,7 @@ class BenefitWorkflowTest extends TestCase
     {
         Livewire::test(Workspace::class)
             ->set('form.program_id', 'other')
-            ->set('form.location', 'Synthetic payout venue')->set('form.ends_at', '2026-12-10T17:00')
+            ->set('form.batch_name', 'Synthetic batch')->set('form.location', 'Synthetic payout venue')->set('form.ends_at', '2026-12-10T17:00')
             ->set('newProgram.name', ' december assistance program (60–89) ')
             ->set('newProgram.agency', 'Synthetic agency')
             ->set('historicalClaimsChecked', true)
@@ -1149,7 +1289,7 @@ class BenefitWorkflowTest extends TestCase
 
         Livewire::test(Workspace::class)
             ->set('form.program_id', (string) $program->id)
-            ->set('form.location', 'Synthetic payout venue')->set('form.ends_at', '2026-12-10T17:00')
+            ->set('form.batch_name', 'Synthetic batch')->set('form.location', 'Synthetic payout venue')->set('form.ends_at', '2026-12-10T17:00')
             ->set('form.eligibility_on', '2026-10-01')
             ->set('form.scheduled_at', '2026-10-20T12:00')->set('form.ends_at', '2026-10-20T17:00')
             ->set('historicalClaimsChecked', true)
@@ -1160,7 +1300,7 @@ class BenefitWorkflowTest extends TestCase
 
         Livewire::test(Workspace::class)
             ->set('form.program_id', 'other')
-            ->set('form.location', 'Synthetic payout venue')->set('form.ends_at', '2026-12-10T17:00')
+            ->set('form.batch_name', 'Synthetic batch')->set('form.location', 'Synthetic payout venue')->set('form.ends_at', '2026-12-10T17:00')
             ->set('newProgram.name', 'Synthetic custom aid')
             ->set('newProgram.agency', 'Synthetic agency')
             ->set('form.period_key', 'invalid')
@@ -1178,7 +1318,7 @@ class BenefitWorkflowTest extends TestCase
         $component = Livewire::test(Workspace::class)->set('form.program_id', (string) $program->id);
         $program->update(['status' => 'INACTIVE']);
 
-        $component->set('form.location', 'Synthetic payout venue')->set('form.ends_at', '2026-12-10T17:00')->call('createSchedule')->assertHasErrors('form.program_id');
+        $component->set('form.batch_name', 'Synthetic batch')->set('form.location', 'Synthetic payout venue')->set('form.ends_at', '2026-12-10T17:00')->call('createSchedule')->assertHasErrors('form.program_id');
 
         $this->assertDatabaseCount('benefit_schedules', 0);
     }
@@ -1220,28 +1360,29 @@ class BenefitWorkflowTest extends TestCase
         Queue::fake();
         $this->senior();
         $first = $this->schedule();
-        $this->publishAndStart($first);
+        $this->publish($first);
         $sms = app(BenefitSms::class);
         $body = $sms->template($first);
         $preview = $sms->preview($first->fresh(), $body, null);
         $blast = $sms->send($first, $body, null, $preview['hash']);
         $message = $blast->messages()->sole();
-        app(BenefitScheduling::class)->close($first);
+        app(BenefitScheduling::class)->start($first);
+        app(BenefitScheduling::class)->close($first, true);
         $second = $this->schedule();
         app(BenefitScheduling::class)->reschedule($first->entitlements()->sole(), $second);
-        $this->publishAndStart($second);
+        $this->publish($second);
         $nextBody = $sms->template($second);
-        $this->assertSame(1, $sms->preview($second->fresh(), $nextBody, null)['already_notified']);
+        $this->assertSame(0, $sms->preview($second->fresh(), $nextBody, null)['already_notified']);
         $gateway = $this->mock(SmsGateway::class);
         $gateway->shouldNotReceive('send');
         (new SendSmsJob($message->id))->handle($gateway);
         $this->assertSame('FAILED', $message->fresh()->status->value);
         $this->post(route('sms.messages.retry', $message))->assertStatus(422);
-        $this->assertSame(BenefitStatus::Pending, $second->entitlements()->sole()->status);
+        $this->assertSame(BenefitStatus::Unclaimed, $second->entitlements()->sole()->status);
         $nextPreview = $sms->preview($second->fresh(), $nextBody, null);
         $replacement = $sms->send($second, $nextBody, null, $nextPreview['hash'])->messages()->sole();
         $this->assertSame($message->benefit_entitlement_id, $replacement->benefit_entitlement_id);
-        $this->post(route('sms.messages.retry', $message))->assertConflict();
+        $this->post(route('sms.messages.retry', $message))->assertUnprocessable();
         $this->assertSame(SmsStatus::Failed, $message->fresh()->status);
     }
 
@@ -1250,13 +1391,14 @@ class BenefitWorkflowTest extends TestCase
         Queue::fake();
         $this->senior();
         $schedule = $this->schedule();
-        $this->publishAndStart($schedule);
+        $this->publish($schedule);
         $sms = app(BenefitSms::class);
         $preview = $sms->preview($schedule->fresh(), 'Payout [PERIOD]', null);
         $message = $sms->send($schedule, 'Payout [PERIOD]', null, $preview['hash'])->messages()->sole();
         $message->update(['status' => SmsStatus::Failed]);
         $failedPreview = $sms->preview($schedule->fresh(), 'Payout [PERIOD]', null);
-        $this->assertSame(1, $failedPreview['eligible']);
+        $this->assertSame(0, $failedPreview['eligible']);
+        $this->assertSame(1, $failedPreview['already_notified']);
         $this->assertNotSame($preview['hash'], $failedPreview['hash']);
 
         $this->post(route('sms.messages.retry', $message))->assertRedirect()->assertSessionHas('status', 'Failed SMS queued for retry.');
@@ -1344,7 +1486,7 @@ class BenefitWorkflowTest extends TestCase
         $this->assertNotNull($schedule->fresh()->preparation_failed_at);
 
         Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])
-            ->assertSee('Refresh the eligibility list before reviewing or publishing this draft.')->call('publish')->assertStatus(409);
+            ->assertSee('Refresh the eligibility list before publishing this draft.')->call('publish')->assertStatus(409);
         Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])
             ->call('regenerate')->call('continuePreparation')->assertDontSee('Check and include');
         $this->assertNull($schedule->fresh()->preparation_failed_at);
@@ -1377,7 +1519,7 @@ class BenefitWorkflowTest extends TestCase
         $token = $schedule->fresh()->preparation_token;
         app()->call([new PrepareBenefitRecipients($schedule->id, $token, 0, auth()->id()), 'handle']);
         $entry = $schedule->entitlements()->sole();
-        app(BenefitScheduling::class)->review($entry, true, 'Synthetic review');
+        $entry->update(['reviewed_at' => now(), 'reviewed_by' => auth()->id(), 'review_note' => 'Synthetic review']);
         app(BenefitScheduling::class)->prepare($schedule);
         app()->call([new PrepareBenefitRecipients($schedule->id, $schedule->fresh()->preparation_token, 0, auth()->id()), 'handle']);
         $this->assertSame('Synthetic review', $entry->fresh()->review_note);
@@ -1419,23 +1561,6 @@ class BenefitWorkflowTest extends TestCase
 
         $this->assertSame(1, AuditLog::where('action', 'benefit.schedule_funded')->count());
         $this->assertSame('700.00', $schedule->fresh()->amount);
-    }
-
-    public function test_identical_recipient_review_is_not_logged_again_but_a_new_reviewer_is_recorded(): void
-    {
-        $this->senior();
-        $schedule = $this->schedule();
-        $entry = $schedule->entitlements()->sole();
-        $service = app(BenefitScheduling::class);
-        $service->review($entry, true, 'Synthetic review');
-        $service->review($entry, true, 'Synthetic review');
-        $this->assertSame(1, AuditLog::where('action', 'benefit.recipient_reviewed')->count());
-        $other = User::factory()->create();
-        $this->actingAs($other);
-        $service->review($entry, true, 'Synthetic review');
-
-        $this->assertSame(2, AuditLog::where('action', 'benefit.recipient_reviewed')->count());
-        $this->assertSame($other->id, $entry->fresh()->reviewed_by);
     }
 
     public function test_classification_attestation_is_logged_once_until_eligibility_changes(): void
@@ -1519,8 +1644,8 @@ class BenefitWorkflowTest extends TestCase
         $assignment = app(BenefitAssignment::class)->assign($senior, $program);
         $completed = $this->schedule(Program::LOCAL_PENSION, ['period_key' => '2026-H1']);
         $this->publishAndStart($completed);
-        $payment = app(BenefitPayments::class)->claim($completed->entitlements()->sole(), ['claimant_type' => 'SELF', 'identity_checked' => true]);
-        app(BenefitScheduling::class)->close($completed);
+        $payment = app(BenefitPayments::class)->claim($completed->entitlements()->sole(), ['mode' => 'recorded', 'claimant_type' => 'SELF', 'receipt_confirmed' => true]);
+        app(BenefitScheduling::class)->close($completed, true);
         $draft = $this->schedule(Program::LOCAL_PENSION, ['period_key' => '2026-H2']);
         $entry = $draft->entitlements()->sole();
 
@@ -1564,7 +1689,7 @@ class BenefitWorkflowTest extends TestCase
         $senior = $this->senior();
         $outside = $this->senior();
         $schedule = $this->schedule(attributes: ['scheduled_at' => '2026-12-10 09:00', 'ends_at' => '2026-12-10 15:30', 'location' => 'Preview payout venue', 'barangay_ids' => [$senior->barangay_id]]);
-        $this->publishAndStart($schedule);
+        $this->publish($schedule);
         $this->get(route('sms.blasts.create'))->assertOk()->assertSee('Select a scheduled payout')->assertDontSee('Target barangay');
         $this->get(route('sms.blasts.create', ['general' => 1]))->assertOk()->assertSee('Target barangay');
         $this->get(route('sms.blasts.create', ['benefit_schedule_id' => $schedule->id]))->assertOk()->assertDontSee('Target barangay');
@@ -1589,7 +1714,7 @@ class BenefitWorkflowTest extends TestCase
         $schedule = $this->schedule();
         $schedule->update(['status' => 'CLOSED']);
         $this->get(route('sms.blasts.create', ['benefit_schedule_id' => $schedule->id]))->assertNotFound();
-        $schedule->update(['status' => 'DRAFT']);
+        $schedule = $this->schedule();
         $this->flushSession();
         $this->actingAs(User::factory()->admin()->create());
         $this->get(route('sms.blasts.create', ['benefit_schedule_id' => $schedule->id]))->assertForbidden();
@@ -1602,7 +1727,7 @@ class BenefitWorkflowTest extends TestCase
         $second = $this->senior();
         $schedule = $this->schedule(attributes: ['barangay_ids' => [$first->barangay_id], 'batch_name' => 'Batch 1']);
         $component = Livewire::test(Workspace::class, ['initialProgramId' => (string) $schedule->program_id, 'payoutMode' => true])
-            ->set('form.location', 'Preview venue')->set('form.scheduled_at', '2026-12-10T13:00')->set('form.ends_at', '2026-12-10T15:00')
+            ->set('form.batch_name', 'Synthetic batch')->set('form.location', 'Preview venue')->set('form.scheduled_at', '2026-12-10T13:00')->set('form.ends_at', '2026-12-10T15:00')
             ->assertSee('Assigned to Batch 1');
         $this->assertArrayHasKey($first->barangay_id, $component->viewData('reservedBarangays'));
         $component->set('form.barangay_ids', [$first->barangay_id])->call('createSchedule')->assertHasErrors('form.barangay_ids');
@@ -1630,7 +1755,7 @@ class BenefitWorkflowTest extends TestCase
         $senior = $this->senior();
         $schedule = $this->schedule();
         Livewire::test(Workspace::class, ['initialProgramId' => (string) $schedule->program_id])
-            ->set('form.location', 'Preview venue')->set('form.scheduled_at', '2026-12-10T13:00')->set('form.ends_at', '2026-12-10T15:00')
+            ->set('form.batch_name', 'Synthetic batch')->set('form.location', 'Preview venue')->set('form.scheduled_at', '2026-12-10T13:00')->set('form.ends_at', '2026-12-10T15:00')
             ->call('createSchedule')->assertHasErrors('form.barangay_ids');
         $this->assertDatabaseCount('benefit_schedules', 1);
     }
@@ -1664,7 +1789,7 @@ class BenefitWorkflowTest extends TestCase
         $this->senior();
         $schedule = $this->schedule();
         $this->publishAndStart($schedule);
-        app(BenefitPayments::class)->claim($schedule->entitlements()->sole(), ['claimant_type' => 'SELF', 'identity_checked' => true]);
+        app(BenefitPayments::class)->claim($schedule->entitlements()->sole(), ['mode' => 'recorded', 'claimant_type' => 'SELF', 'receipt_confirmed' => true]);
         $payment = BenefitPayment::sole();
 
         try {
@@ -1675,10 +1800,15 @@ class BenefitWorkflowTest extends TestCase
         }
 
         $this->assertDatabaseCount('benefit_payments', 1);
-        $payment->update(['reversed_at' => now(), 'reversed_by' => auth()->id(), 'reversal_reason' => 'Synthetic reversal']);
-        $payment->replicate()->fill(['reference_number' => 'PAY-SYNTHETIC-REPLACEMENT', 'reversed_at' => null, 'reversed_by' => null, 'reversal_reason' => null])->save();
+        $payment->replicate()->fill(['reference_number' => 'PAY-HISTORICAL-REVERSAL', 'reversed_at' => now(), 'reversal_reason' => 'Synthetic historical reversal'])->save();
         $this->assertDatabaseCount('benefit_payments', 2);
-        $this->assertDatabaseHas('benefit_payments', ['id' => $payment->id, 'reversal_reason' => 'Synthetic reversal']);
+        $this->assertDatabaseHas('benefit_payments', ['reference_number' => 'PAY-HISTORICAL-REVERSAL', 'reversal_reason' => 'Synthetic historical reversal']);
+    }
+
+    private function claimForm(BenefitEntitlement $entry, string $type = 'SELF')
+    {
+        return Livewire::test(Details::class)->call('open', 'benefit', $entry->id)->call('startClaim')
+            ->set('form.claimant_type', $type)->set('form.receipt_confirmed', true);
     }
 
     private function schedule(string $code = 'december-assistance', array $attributes = []): BenefitSchedule
@@ -1694,12 +1824,12 @@ class BenefitWorkflowTest extends TestCase
 
     private function publishAndStart(BenefitSchedule $schedule): void
     {
-        foreach ($schedule->entitlements()->get() as $entry) {
-            app(BenefitScheduling::class)->review($entry, true, 'Verified supporting records');
-        }
+        $this->publish($schedule);
+        app(BenefitScheduling::class)->start($schedule);
+    }
+
+    private function publish(BenefitSchedule $schedule): void
+    {
         app(BenefitScheduling::class)->publish($schedule);
-        if ($schedule->scheduled_at->lte(now())) {
-            app(BenefitScheduling::class)->start($schedule);
-        }
     }
 }

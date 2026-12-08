@@ -3,11 +3,9 @@
 namespace App\Livewire\Benefits;
 
 use App\Models\BenefitEntitlement;
-use App\Models\BenefitPayment;
 use App\Models\BenefitSchedule;
 use App\Models\Program;
 use App\Services\Benefits\BenefitAudit;
-use App\Services\Benefits\BenefitPayments;
 use App\Services\Benefits\BenefitScheduling;
 use App\Support\CsvCell;
 use Illuminate\Database\Eloquent\Builder;
@@ -31,8 +29,6 @@ class EntitlementReport extends Component
     public string $period = '';
 
     public string $targetSchedule = '';
-
-    public string $reason = '';
 
     public string $notice = '';
 
@@ -71,10 +67,9 @@ class EntitlementReport extends Component
         $this->notice = 'Original entitlement moved for staff review. Its period and recorded amount are unchanged.';
     }
 
-    public function reverse(int $paymentId, BenefitPayments $service): void
+    public function reverse(): never
     {
-        $service->reverse(BenefitPayment::findOrFail($paymentId), $this->reason);
-        $this->notice = 'Payment reversed. Original payment and audit history retained.';
+        abort(403, 'Confirmed claims cannot be reversed.');
         $this->reset('reason');
     }
 

@@ -15,9 +15,4 @@ class BenefitPolicy
     {
         return $user->is_active && $user->isOscaStaff();
     }
-
-    public function reverse(User $user): bool
-    {
-        return $user->is_active && $user->isAdmin();
-    }
 }

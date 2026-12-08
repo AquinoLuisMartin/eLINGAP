@@ -120,6 +120,8 @@ Route::middleware(['auth', 'auth.session', 'active', EnsureCurrentCredentials::c
     Route::get('payout-schedules/create', [PayoutScheduleController::class, 'create'])->name('payout-schedules.create');
     Route::post('payout-schedules', [PayoutScheduleController::class, 'store'])->name('payout-schedules.store');
     Route::get('payout-schedules/{payoutSchedule}', [PayoutScheduleController::class, 'show'])->name('payout-schedules.show');
+    Route::patch('payout-schedules/{payoutSchedule}/start', [PayoutScheduleController::class, 'startLegacy'])->name('payout-schedules.legacy.start');
+    Route::patch('payout-schedules/{payoutSchedule}/finalize', [PayoutScheduleController::class, 'finalizeLegacy'])->name('payout-schedules.legacy.finalize');
     Route::get('sms/templates', [SmsTemplateController::class, 'index'])->name('sms.templates.index');
     Route::get('sms/templates/create', [SmsTemplateController::class, 'create'])->name('sms.templates.create');
     Route::post('sms/templates', [SmsTemplateController::class, 'store'])->name('sms.templates.store');

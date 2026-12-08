@@ -56,16 +56,9 @@ class BenefitEligibility
         return $rules;
     }
 
-    public function requiresRecipientReview(BenefitSchedule $schedule): bool
-    {
-        return ($schedule->rule_snapshot['merged_december_schedule'] ?? false)
-            || $this->rulesFor($schedule->program, $schedule->rule_snapshot)['enrolled_only'];
-    }
-
     public function recipientClearedForClaim(BenefitSchedule $schedule, BenefitEntitlement $entitlement): bool
     {
-        return $entitlement->reviewed_at !== null
-            || ($schedule->published_at !== null && ! $this->requiresRecipientReview($schedule));
+        return $schedule->published_at !== null || $entitlement->reviewed_at !== null;
     }
 
     public function defaultAmount(Program $program): ?string
@@ -170,6 +163,20 @@ class BenefitEligibility
         return null;
     }
 
+    public function payoutReason(SeniorCitizen $senior, Program $program, array $rules, Carbon $on, ?int $milestone = null): ?string
+    {
+        if (isset($rules['document_type']) && ($rules['enrolled_only'] ?? false)) {
+            $enrolled = $senior->relationLoaded('activeAssignments')
+                ? $senior->activeAssignments->contains('program_id', $program->id)
+                : $senior->activeAssignments()->where('program_id', $program->id)->exists();
+            if ($enrolled) {
+                unset($rules['document_type']);
+            }
+        }
+
+        return $this->reason($senior, $rules, $on, $milestone);
+    }
+
     public function barangayIsIncluded(SeniorCitizen $senior, BenefitSchedule $schedule): bool
     {
         return ! $schedule->barangay_ids || in_array($senior->barangay_id, $schedule->barangay_ids);
@@ -177,16 +184,27 @@ class BenefitEligibility
 
     public function decemberClaims(string $period): Builder
     {
+        return $this->decemberEntitlements($period)->where('status', 'CLAIMED');
+    }
+
+    public function decemberEntitlements(string $period): Builder
+    {
         return BenefitEntitlement::query()->where(fn ($query) => $query->where('period_key', $period)
             ->orWhere('rule_snapshot->merged_december_year', $period)
             ->orWhere(fn ($query) => $query->where('period_key', 'like', 'AGE-%')->whereNull('rule_snapshot->merged_december_year')
-                ->whereYear('eligibility_on', (int) $period)))->where('status', 'CLAIMED')
+                ->whereYear('eligibility_on', (int) $period)))
             ->whereHas('program', fn ($query) => $query->whereIn('benefit_code', Program::DECEMBER_PROGRAMS));
     }
 
     public function decemberClaimYear(BenefitEntitlement $entry): string
     {
         return $entry->rule_snapshot['merged_december_year'] ?? (preg_match('/^\d{4}$/', $entry->period_key) ? $entry->period_key : $entry->eligibility_on->format('Y'));
+    }
+
+    public function otherDecemberBatch(string $year, int $scheduleId): Builder
+    {
+        return $this->decemberEntitlements($year)->where('benefit_schedule_id', '!=', $scheduleId)
+            ->whereRelation('schedule', 'status', 'APPROVED');
     }
 
     public function hasDecemberClaim(SeniorCitizen $senior, string $year): bool

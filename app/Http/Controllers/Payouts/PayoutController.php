@@ -10,6 +10,7 @@ use App\Models\AuditLog;
 use App\Models\Beneficiary;
 use App\Models\BenefitEntitlement;
 use App\Models\Payout;
+use App\Models\PayoutSchedule;
 use App\Models\Program;
 use App\Models\SeniorCitizen;
 use App\Services\Benefits\BenefitEligibility;
@@ -58,12 +59,12 @@ class PayoutController extends Controller
     public function updateStatus(UpdatePayoutStatusRequest $request, Payout $payout, ExpandedCentenarianEligibility $centenarians, BenefitEligibility $eligibility): RedirectResponse
     {
         DB::transaction(function () use ($request, $payout, $centenarians, $eligibility): void {
+            $schedule = PayoutSchedule::query()->with('program')->lockForUpdate()->findOrFail($payout->payout_schedule_id);
+            abort_unless($schedule->status === 'ONGOING', 409, 'Start the payout before recording a claim.');
             $lockedPayout = Payout::query()->lockForUpdate()->findOrFail($payout->id);
             abort_unless($lockedPayout->status === PayoutStatus::Pending, 409, 'This payout has already been processed.');
             $senior = SeniorCitizen::query()->lockForUpdate()->findOrFail($lockedPayout->senior_citizen_id);
             abort_unless($senior->status === SeniorCitizenStatus::Verified && ! $senior->died_on && ! $senior->death_declared_at, 422, 'The senior citizen is not eligible for release.');
-            $schedule = $lockedPayout->schedule;
-            abort_if(in_array($schedule->status, ['CLOSED', 'COMPLETED', 'CANCELLED'], true), 409, 'This payout schedule is closed.');
             abort_unless($schedule->program->status === 'ACTIVE', 422, 'The program is not active.');
             if (in_array($schedule->program->benefit_code, Program::MANUAL_PROGRAMS, true)) {
                 abort_if($reason = $eligibility->reason($senior, $eligibility->rulesFor($schedule->program), today()), 422, $reason ?? '');
@@ -71,6 +72,7 @@ class PayoutController extends Controller
             if (in_array($schedule->program->benefit_code, Program::DECEMBER_PROGRAMS, true)) {
                 $year = $schedule->scheduled_on->format('Y');
                 abort_if($eligibility->hasDecemberClaim($senior, $year), 409, 'December assistance was already claimed for this year.');
+                abort_if($eligibility->decemberEntitlements($year)->where('senior_citizen_id', $senior->id)->whereNotNull('release_held_by')->exists(), 409, 'December assistance is already reserved for release.');
                 if (in_array($schedule->program->benefit_code, ['december-assistance-90', 'december-assistance-100'], true)) {
                     abort_unless($schedule->scheduled_on->month === 12, 422, 'Move this beneficiary to a December payout schedule.');
                     $reason = $eligibility->reason($senior, $eligibility->rulesFor($schedule->program), $schedule->scheduled_on);
@@ -79,7 +81,7 @@ class PayoutController extends Controller
             } elseif ($period = $eligibility->periodForLegacySchedule($schedule->program, $schedule->scheduled_on)) {
                 $cadence = $eligibility->rulesFor($schedule->program)['cadence'];
                 abort_if(BenefitEntitlement::query()->where('program_id', $schedule->program_id)->where('senior_citizen_id', $senior->id)
-                    ->where('period_key', $period)->where('status', 'CLAIMED')->exists()
+                    ->where('period_key', $period)->where(fn ($query) => $query->where('status', 'CLAIMED')->orWhereNotNull('release_held_by'))->exists()
                     || $eligibility->legacyPeriodPayouts($schedule->program_id, $cadence, $period)?->where('senior_citizen_id', $senior->id)->exists(),
                     409, 'This benefit has already been paid for the same period.');
             }
@@ -106,17 +108,9 @@ class PayoutController extends Controller
         return back()->with('status', 'Payout released.');
     }
 
-    public function reverse(Request $request, Payout $payout): RedirectResponse
+    public function reverse(Payout $payout): never
     {
-        Gate::authorize('reverse', $payout);
-        $validated = $request->validate(['reason' => ['required', 'string', 'min:10', 'max:1000']]);
-        DB::transaction(function () use ($request, $payout, $validated): void {
-            $locked = Payout::query()->lockForUpdate()->findOrFail($payout->id);
-            abort_unless($locked->status === PayoutStatus::Released, 409, 'Only a released payout can be reversed.');
-            $locked->update(['status' => PayoutStatus::Voided, 'reversal_reason' => $validated['reason'], 'reversed_at' => now(), 'reversed_by' => $request->user()->id]);
-            AuditLog::create(['user_id' => $request->user()->id, 'action' => 'payout.reversed', 'auditable_type' => Payout::class, 'auditable_id' => $locked->id, 'new_values' => ['reason' => $validated['reason']], 'ip_address' => $request->ip()]);
-        });
-
-        return back()->with('status', 'Payout reversed.');
+        Gate::authorize('view', $payout);
+        abort(403, 'Confirmed claims cannot be reversed.');
     }
 }

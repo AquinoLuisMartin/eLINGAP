@@ -25,11 +25,6 @@ class PayoutPolicy
 
     public function update(User $user, Payout $payout): bool
     {
-        return $this->viewAny($user);
-    }
-
-    public function reverse(User $user, Payout $payout): bool
-    {
-        return $user->isAdmin();
+        return $user->is_active && $user->isOscaStaff();
     }
 }

@@ -9,10 +9,14 @@
                 $isProxy = in_array($payment->claimant_type, ['PROXY', 'REPRESENTATIVE'], true);
                 $fields = [
                     'Amount released' => \App\Support\PhilippineCurrency::format($payment->amount),
-                    'Claim date/time' => $payment->paid_at->format('M j, Y g:i A'),
+                    'Actual claim date/time' => $payment->actual_claimed_at?->format('M j, Y g:i A') ?? 'Not recorded',
+                    'System encoding timestamp' => $payment->created_at?->format('M j, Y g:i A') ?? 'Not recorded',
                     'Claimant' => $payment->claimant_name ?: 'Not recorded',
-                    'Claim method' => $isProxy ? 'Proxy' : ($payment->claimant_type === 'SELF' ? 'Personal' : 'Not recorded'),
+                    'Claim method' => $isProxy ? 'Authorized Representative' : ($payment->claimant_type === 'SELF' ? 'Personal Claim' : 'Not recorded'),
                 ];
+                if (! $payment->actual_claimed_at && (! $payment->created_at || ! $payment->paid_at->equalTo($payment->created_at))) {
+                    $fields['Previously recorded payout date'] = $payment->paid_at->format('M j, Y g:i A');
+                }
                 if ($isProxy) {
                     $fields['Relationship'] = $payment->claimant_relationship ?: 'Not recorded';
                     $fields['Contact number'] = $payment->claimant_contact ?: 'Not recorded';
@@ -21,7 +25,10 @@
                 $fields['Identity verification'] = match ($payment->identity_verified) { true => 'Verified', false => 'Not verified', default => 'Not recorded' };
                 if ($isProxy) {
                     $fields['Authorization verification'] = match ($payment->authorization_verified) { true => 'Verified', false => 'Not verified', default => 'Not recorded' };
+                    $fields['Documentary verification timestamp'] = $payment->documentary_verified_at?->format('M j, Y g:i A') ?? 'Not recorded';
+                    $fields['Presented valid ID type'] = $payment->presented_id_type ?: 'Not recorded';
                 }
+                if ($payment->remarks) $fields['Remarks'] = $payment->remarks;
             @endphp
             <dl class="grid gap-x-4 gap-y-3 text-sm sm:grid-cols-2">
                 @foreach ($fields as $label => $value)

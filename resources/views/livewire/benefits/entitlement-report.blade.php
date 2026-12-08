@@ -13,7 +13,6 @@
     @if ($notice)<x-feedback>{{ $notice }}</x-feedback>@endif
     <x-benefit-errors />
     @can('manage', \App\Models\BenefitSchedule::class)<div class="field-label"><label data-select-label>Target draft schedule for rescheduling</label><x-select label="Target draft schedule for rescheduling" wire:model="targetSchedule"><option value="">Select a draft for the same program</option>@foreach ($drafts as $draft)<option wire:key="reschedule-draft-{{ $draft->id }}" value="{{ $draft->id }}">{{ $draft->reference_number }} / {{ $draft->program->name }} / {{ $draft->batch_name }}</option>@endforeach</x-select></div>@endcan
-    @can('reverse', \App\Models\BenefitPayment::class)<label class="field-label">Payment reversal reason<textarea wire:model="reason" minlength="10" maxlength="1000" rows="2"></textarea></label>@endcan
     <p wire:loading class="my-3 text-sm" role="status">Updating report...</p>
     <x-staff.table label="Benefit entitlements and claim history" class="mt-4"><table><thead><tr><th scope="col">Senior / Barangay</th><th scope="col">Program / Period</th><th scope="col">Amount</th><th scope="col">Status</th><th scope="col">Claim history</th><th scope="col">Action</th></tr></thead><tbody>
         @forelse ($entries as $entry)
@@ -21,7 +20,6 @@
                 @foreach ($entry->payments as $payment)<div wire:key="report-payment-{{ $payment->id }}" class="text-xs text-slate-500"><p>{{ $payment->paid_at->format('M j, Y g:i A') }}</p><p>{{ $payment->reversed_at ? 'Reversed: '.$payment->reversal_reason : 'Claimed' }}</p></div>@endforeach
             </td><td>
                 @can('manage', \App\Models\BenefitSchedule::class)@if ($entry->status->value !== 'CLAIMED' && (!$entry->schedule || in_array($entry->schedule->status, ['CLOSED', 'CANCELLED'])))<button type="button" class="text-button" wire:click="reschedule({{ $entry->id }})" wire:loading.attr="disabled">Reschedule original entitlement</button>@endif @endcan
-                @can('reverse', \App\Models\BenefitPayment::class)@foreach ($entry->payments as $payment)@if (!$payment->reversed_at)<button wire:key="reverse-payment-{{ $payment->id }}" type="button" class="text-button" wire:click="reverse({{ $payment->id }})" data-confirm-title="Reverse this payment?" data-confirm="The original payment and audit history are preserved." data-confirm-label="Reverse payment" data-confirm-tone="danger" wire:loading.attr="disabled">Reverse payment</button>@endif @endforeach @endcan
             </td></tr>
         @empty
             <tr><td colspan="6">No matching benefit entitlements.</td></tr>

@@ -86,10 +86,12 @@ class PayoutRecordsTest extends TestCase
         Livewire::test(Index::class)->assertViewHas('proxyCount', 1)
             ->assertViewHas('counts', fn ($counts) => $counts['CLAIMED'] === 1);
 
-        $payment->update(['reversed_at' => now(), 'reversed_by' => $user->id, 'reversal_reason' => 'Synthetic reversal']);
-        $entry->update(['status' => 'PENDING']);
+        $historicalEntry = $entry->replicate()->fill(['period_key' => '2026-Q3', 'status' => 'PENDING']);
+        $historicalEntry->save();
+        $payment->replicate()->fill(['benefit_entitlement_id' => $historicalEntry->id, 'reference_number' => 'SYN-REVERSED',
+            'reversed_at' => now(), 'reversed_by' => $user->id, 'reversal_reason' => 'Synthetic historical reversal'])->save();
 
-        Livewire::test(Index::class)->assertViewHas('proxyCount', 0)
+        Livewire::test(Index::class)->assertViewHas('proxyCount', 1)->set('status', 'PENDING')->assertViewHas('proxyCount', 0)
             ->assertViewHas('counts', fn ($counts) => $counts['PENDING'] === 1)
             ->assertDontSee('>Representative</td>', false);
     }
@@ -134,10 +136,10 @@ class PayoutRecordsTest extends TestCase
             $this->assertSame($expected, $component->viewData('payouts')->total());
             $this->assertSame($expected, $component->viewData('counts')->sum());
         }
-        $proxy->update(['reversed_at' => now()]);
-        $entry->update(['status' => 'UNPAID']);
-        $component->call('$refresh')->assertViewHas('proxyCount', 1);
-        $this->assertSame(2, $component->viewData('payouts')->total());
+        $historicalEntry = BenefitEntitlement::where('period_key', '2026-Q1')->sole();
+        $proxy->replicate()->fill(['benefit_entitlement_id' => $historicalEntry->id, 'reference_number' => 'SYN-HISTORICAL', 'reversed_at' => now()])->save();
+        $component->call('$refresh')->assertViewHas('proxyCount', 2);
+        $this->assertSame(3, $component->viewData('payouts')->total());
         $this->assertSame(1, $component->viewData('payouts')->where('source', 'legacy')->count());
         $component->set('sort', 'claimed_first')->call('resetFilters')->assertSet('status', '')->assertSet('sort', 'name_asc');
         $this->assertSame(6, $component->viewData('payouts')->total());

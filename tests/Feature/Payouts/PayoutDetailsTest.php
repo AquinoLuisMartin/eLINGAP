@@ -16,7 +16,9 @@ use App\Models\BenefitScheduleRecipient;
 use App\Models\Program;
 use App\Models\SeniorCitizen;
 use App\Models\User;
+use App\Services\Benefits\BenefitAudit;
 use App\Services\Benefits\BenefitPayments;
+use App\Services\Benefits\BenefitScheduling;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
@@ -32,10 +34,8 @@ class PayoutDetailsTest extends TestCase
     {
         $this->actingAs(User::factory()->create());
         $entry = $this->entry();
-        Livewire::test(Details::class)->call('open', 'benefit', $entry->id)
-            ->set('form.identity_checked', true)->call('reviewClaim')->call('confirmClaim');
-        $payment = BenefitPayment::sole();
-        $payment->update(['external_reference' => 'HISTORICAL-REFERENCE']);
+        $payment = $this->historicalPayment($entry, ['external_reference' => 'HISTORICAL-REFERENCE']);
+        BenefitAudit::record('benefit.claimed', $entry, ['payment_id' => $payment->id]);
         $originalPayment = $payment->fresh()->getAttributes();
         $audit = AuditLog::where('action', 'benefit.claimed')->sole();
         $originalAudit = $audit->getAttributes();
@@ -72,10 +72,8 @@ class PayoutDetailsTest extends TestCase
     {
         $this->actingAs(User::factory()->create());
         $entry = $this->entry();
-        $modal = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)
-            ->set('form.identity_checked', true)->call('reviewClaim')->call('confirmClaim');
-        $payment = BenefitPayment::sole();
-        $payment->update(['claimant_type' => 'REPRESENTATIVE', 'claimant_name' => 'Synthetic Proxy', 'claimant_relationship' => 'Child', 'claimant_contact' => '+639170000002', 'identity_verified' => $verified, 'authorization_verified' => $verified]);
+        $modal = Livewire::test(Details::class);
+        $this->historicalPayment($entry, ['claimant_type' => 'REPRESENTATIVE', 'claimant_name' => 'Synthetic Proxy', 'claimant_relationship' => 'Child', 'claimant_contact' => '+639170000002', 'identity_verified' => $verified, 'authorization_verified' => $verified]);
 
         $modal->call('open', 'benefit', $entry->id);
 
@@ -91,7 +89,7 @@ class PayoutDetailsTest extends TestCase
         }
         $this->assertSame('₱500.00', $fields['Amount released']);
         $this->assertSame('Synthetic Proxy', $fields['Claimant']);
-        $this->assertSame('Proxy', $fields['Claim method']);
+        $this->assertSame('Authorized Representative', $fields['Claim method']);
         $this->assertSame('Child', $fields['Relationship']);
         $this->assertSame('+639170000002', $fields['Contact number']);
         $this->assertSame($label, $fields['Identity verification']);
@@ -104,10 +102,8 @@ class PayoutDetailsTest extends TestCase
     {
         $this->actingAs(User::factory()->create());
         $entry = $this->entry();
-        $modal = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)
-            ->set('form.identity_checked', true)->call('reviewClaim')->call('confirmClaim');
-        $payment = BenefitPayment::sole();
-        $payment->update(['reference_number' => 'DEMO-LOCAL-SYNTHETIC']);
+        $modal = Livewire::test(Details::class);
+        $payment = $this->historicalPayment($entry, ['reference_number' => 'DEMO-LOCAL-SYNTHETIC']);
         $entry->schedule->update(['rule_snapshot' => ['local_demo' => true]]);
 
         $modal->call('open', 'benefit', $entry->id)->assertDontSee('Local demo only');
@@ -130,38 +126,22 @@ class PayoutDetailsTest extends TestCase
         }
     }
 
-    public function test_cash_release_uses_one_compact_confirmation_then_returns_to_the_table(): void
+    public function test_live_release_uses_one_confirmation_then_returns_to_the_table(): void
     {
+        $this->travelTo(today()->setHour(12));
         $this->actingAs(User::factory()->create());
         $entry = $this->entry();
         $modal = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)->call('startClaim')
-            ->assertSee('Confirm Claim')->assertDontSee('Review Claim')->set('form.identity_checked', true);
+            ->assertSee('Confirm Benefit Claim')->assertDontSee('Reserve before release')
+            ->set('form.claimant_type', 'SELF')->set('form.receipt_confirmed', true);
+        $this->assertSame(auth()->id(), $entry->fresh()->release_held_by);
 
-        $modal->call('reviewClaim')->assertSee('Confirm Cash Release')
-            ->assertSee('Are you sure the cash has been handed to the verified claimant?')
-            ->assertDontSee('Beneficiary & Payout Information')->assertDontSee('Claim Information');
         $document = new \DOMDocument;
         @$document->loadHTML($modal->html());
-        $xpath = new \DOMXPath($document);
-        $this->assertSame(1, $xpath->query('//*[@role="dialog"]')->length);
-        $buttons = [];
-        foreach ($xpath->query('//*[@role="dialog"]//button') as $button) {
-            $buttons[] = trim($button->textContent);
-        }
-        $this->assertSame(['Cancel', 'Confirm Cash Release'], $buttons);
-        $modal->call('cancelReview')->assertSet('review', null)->assertSet('claimFormOpen', true)
-            ->assertSeeHtml('wire:submit="reviewClaim"');
-        $this->assertDatabaseCount('benefit_payments', 0);
-
-        $modal->call('reviewClaim')->call('confirmClaim')->assertSet('payoutId', null)
-            ->assertSee('Claim recorded successfully.')->assertDontSeeHtml('role="dialog"')
-            ->assertDispatched('payout-claimed');
-        $payment = BenefitPayment::sole();
-        $this->assertSame(auth()->id(), $payment->recorded_by);
-        $this->assertNotNull($payment->paid_at);
-        $this->assertTrue($payment->identity_verified);
-        $this->assertSame('CLAIMED', $entry->fresh()->status->value);
-        $this->assertDatabaseHas('audit_logs', ['action' => 'benefit.claimed', 'auditable_id' => $entry->id]);
+        $this->assertSame(1, (new \DOMXPath($document))->query('//*[@role="dialog"]')->length);
+        $this->assertDatabaseEmpty('benefit_payments');
+        $modal->call('confirmClaim')->assertSet('payoutId', null)->assertDispatched('payout-claimed');
+        $this->assertNotNull(BenefitPayment::sole()->actual_claimed_at);
     }
 
     #[TestWith(['LGU'])]
@@ -173,51 +153,31 @@ class PayoutDetailsTest extends TestCase
         $entry = $this->entry();
         $entry->program->update(['government_level' => $level]);
 
-        $modal = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)->call('startClaim')
-            ->assertDontSee('Payment reference')->assertDontSeeHtml('wire:model="form.external_reference"')
-            ->set('form.identity_checked', true)->set('form.external_reference', ['unexpected' => 'removed field'])
-            ->call('reviewClaim')->assertHasNoErrors()->assertSee('Confirm Cash Release')->assertDontSee('Payment reference');
-
-        $this->assertArrayNotHasKey('external_reference', $modal->get('review'));
-        $modal->call('confirmClaim')->assertSee('Claim recorded successfully.')->assertSet('payoutId', null);
+        $this->claimForm($entry)->assertDontSee('Payment reference')
+            ->set('form.external_reference', ['unexpected' => 'removed field'])
+            ->call('confirmClaim')->assertSee('Claim recorded successfully.');
         $payment = BenefitPayment::sole();
         $this->assertNull($payment->external_reference);
-        $this->assertTrue($payment->identity_verified);
-        $this->assertSame('CLAIMED', $entry->fresh()->status->value);
-        $audit = AuditLog::where('action', 'benefit.claimed')->sole();
-        $this->assertSame($payment->reference_number, $audit->new_values['reference']);
-        $modal->assertDontSee($payment->reference_number);
-
-        $payment->update(['external_reference' => 'HISTORICAL-RECEIPT']);
-        $modal->call('open', 'benefit', $entry->id)->assertDontSee('Payment reference')->assertDontSee('HISTORICAL-RECEIPT');
-        $this->assertSame('HISTORICAL-RECEIPT', $payment->fresh()->external_reference);
+        $this->assertSame($payment->reference_number, AuditLog::where('action', 'benefit.claimed')->sole()->new_values['reference']);
     }
 
     #[TestWith(['SELF'])]
     #[TestWith(['REPRESENTATIVE'])]
-    public function test_ready_unclaimed_payouts_open_a_verified_claim_form_and_save_only_after_confirmation(string $method): void
+    public function test_ready_unclaimed_payouts_open_a_verified_claim_form_and_save_only_after_confirmation(string $type): void
     {
         $this->actingAs(User::factory()->create());
         $entry = $this->entry();
         $entry->update(['status' => 'UNCLAIMED']);
         $entry->schedule->update(['allow_representative' => true]);
-        $entry->seniorCitizen->documents()->create(['document_type' => 'AUTHORIZATION', 'path' => 'synthetic.pdf', 'original_name' => 'synthetic.pdf', 'mime_type' => 'application/pdf', 'size' => 100]);
-
-        $modal = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)
-            ->assertViewHas('canClaim', true)->assertSee('Record Claim')->assertDontSeeHtml('wire:submit="reviewClaim"')
-            ->call('startClaim')->assertSet('claimFormOpen', true)->assertSeeHtml('wire:submit="reviewClaim"')
-            ->call('reviewClaim')->assertHasErrors('form.identity_checked')
-            ->set('form.claimant_type', $method)->set('form.claimant_name', 'Synthetic Proxy')->set('form.claimant_relationship', 'Child')
-            ->set('form.identity_checked', true)->set('form.authorization_checked', true)
-            ->call('reviewClaim')->assertHasNoErrors()->assertSee('Confirm Cash Release');
-
-        $this->assertDatabaseCount('benefit_payments', 0);
-        $modal->call('confirmClaim')->assertSee('Claim recorded successfully.')->assertSet('claimFormOpen', false)
-            ->assertSet('payoutId', null)->assertDontSeeHtml('wire:submit="reviewClaim"')->assertDontSeeHtml('wire:click="startClaim"');
-        $this->assertSame('CLAIMED', $entry->fresh()->status->value);
-        $this->assertDatabaseHas('benefit_payments', ['benefit_entitlement_id' => $entry->id, 'claimant_type' => $method, 'recorded_by' => auth()->id(), 'external_reference' => null]);
-        $modal->call('startClaim')->assertSee('Start the payout before recording a claim.');
-        $this->assertDatabaseCount('benefit_payments', 1);
+        $modal = $this->claimForm($entry, $type)->assertViewHas('canClaim', true)->assertSee('Confirm Benefit Claim');
+        if ($type === 'REPRESENTATIVE') {
+            $modal->set('form.claimant_name', 'Synthetic Proxy')->set('form.claimant_relationship', 'Child')
+                ->set('form.presented_id_type', 'Government ID')->set('form.authorization_checked', true);
+        }
+        $this->assertDatabaseEmpty('benefit_payments');
+        $modal->call('confirmClaim')->assertSee('Claim recorded successfully.');
+        $this->assertDatabaseHas('benefit_payments', ['benefit_entitlement_id' => $entry->id, 'claimant_type' => $type, 'recorded_by' => auth()->id()]);
+        $modal->call('open', 'benefit', $entry->id)->assertViewHas('canClaim', false);
     }
 
     #[TestWith(['CLOSED', 500])]
@@ -242,7 +202,7 @@ class PayoutDetailsTest extends TestCase
         $entry->schedule->update(['rule_snapshot' => ['local_demo' => true]]);
 
         try {
-            app(BenefitPayments::class)->claim($entry, ['claimant_type' => 'SELF', 'identity_checked' => true]);
+            app(BenefitPayments::class)->claim($entry, ['mode' => 'recorded', 'claimant_type' => 'SELF', 'receipt_confirmed' => true]);
             $this->fail('A demo payout must not be processed outside the local environment.');
         } catch (HttpExceptionInterface $exception) {
             $this->assertSame(403, $exception->getStatusCode());
@@ -250,22 +210,18 @@ class PayoutDetailsTest extends TestCase
         $this->assertDatabaseCount('benefit_payments', 0);
     }
 
-    public function test_identity_verification_is_required_in_the_modal_and_payment_service(): void
+    public function test_identity_and_receipt_confirmation_is_required_in_the_modal_and_payment_service(): void
     {
         $this->actingAs(User::factory()->create());
         $entry = $this->entry();
-
-        Livewire::test(Details::class)->call('open', 'benefit', $entry->id)
-            ->assertSee('No claim has been recorded for this payout.')
-            ->call('reviewClaim')->assertHasErrors('form.identity_checked');
-
+        $this->claimForm($entry)->set('form.receipt_confirmed', false)->call('confirmClaim')->assertHasErrors('form.receipt_confirmed');
         try {
-            app(BenefitPayments::class)->claim($entry, ['claimant_type' => 'SELF']);
-            $this->fail('The backend must reject a claim without identity verification.');
+            app(BenefitPayments::class)->claim($entry, ['mode' => 'recorded', 'claimant_type' => 'SELF']);
+            $this->fail('The backend must reject a claim without receipt confirmation.');
         } catch (ValidationException $exception) {
-            $this->assertArrayHasKey('identity_checked', $exception->errors());
+            $this->assertArrayHasKey('receipt_confirmed', $exception->errors());
         }
-        $this->assertDatabaseCount('benefit_payments', 0);
+        $this->assertDatabaseEmpty('benefit_payments');
         $this->assertDatabaseMissing('audit_logs', ['action' => 'benefit.claimed']);
     }
 
@@ -274,34 +230,17 @@ class PayoutDetailsTest extends TestCase
         $this->actingAs(User::factory()->create());
         $entry = $this->entry();
         $entry->schedule->update(['allow_representative' => true]);
-        $entry->seniorCitizen->documents()->create(['document_type' => 'AUTHORIZATION', 'path' => 'synthetic.pdf', 'original_name' => 'synthetic.pdf', 'mime_type' => 'application/pdf', 'size' => 100]);
-        $modal = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)
-            ->set('form.claimant_type', 'REPRESENTATIVE')->set('form.identity_checked', true);
+        $modal = $this->claimForm($entry, 'REPRESENTATIVE');
+        $modal->call('confirmClaim')->assertHasErrors(['form.claimant_name', 'form.claimant_relationship', 'form.presented_id_type', 'form.authorization_checked']);
+        $modal->call('cancelClaim')->assertSet('claimFormOpen', false);
+        $this->assertDatabaseEmpty('benefit_payments');
 
-        $modal->call('reviewClaim')->assertHasErrors(['form.claimant_name', 'form.claimant_relationship', 'form.authorization_checked']);
-        $modal->set('form.claimant_name', 'Synthetic Proxy')->set('form.claimant_relationship', 'Child')
-            ->set('form.authorization_checked', true)->call('reviewClaim')
-            ->assertSee('Confirm Cash Release')->assertSee('Cancel')
-            ->call('cancelReview')->assertSet('review', null);
-        $this->assertDatabaseCount('benefit_payments', 0);
-        $modal->call('reviewClaim')->call('confirmClaim')->call('open', 'benefit', $entry->id)->assertSee('Claim Information')
-            ->assertSeeInOrder(['Claim method', 'Proxy'])->assertSeeInOrder(['Authorization verification', 'Verified']);
-
-        $payment = BenefitPayment::sole();
-        $this->assertSame('Synthetic Proxy', $payment->claimant_name);
-        $this->assertSame('Child', $payment->claimant_relationship);
-        $this->assertTrue($payment->identity_verified);
-        $this->assertTrue($payment->authorization_verified);
+        $this->claimForm($entry, 'REPRESENTATIVE')->set('form.claimant_name', 'Synthetic Proxy')
+            ->set('form.claimant_relationship', 'Child')->set('form.presented_id_type', 'Government ID')
+            ->set('form.authorization_checked', true)->call('confirmClaim')->call('open', 'benefit', $entry->id)
+            ->assertSeeInOrder(['Claim method', 'Authorized Representative'])->assertSeeInOrder(['Authorization verification', 'Verified']);
         $this->assertNull($entry->seniorCitizen->fresh()->representative_name);
-        $audit = AuditLog::where('action', 'benefit.claimed')->sole();
-        $this->assertSame($payment->id, $audit->new_values['payment_id']);
-        $this->assertSame('REPRESENTATIVE', $audit->new_values['claimant_type']);
-        $this->assertTrue($audit->new_values['identity_verified']);
-        $this->assertTrue($audit->new_values['authorization_verified']);
-        $modal->call('open', 'benefit', $entry->id)->assertDontSeeHtml('wire:submit="reviewClaim"')
-            ->assertDontSeeHtml('wire:click="confirmClaim"')->assertSee('Synthetic Proxy');
-        Livewire::test(Index::class)->assertViewHas('proxyCount', 1)
-            ->assertViewHas('counts', fn ($counts) => $counts['CLAIMED'] === 1);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'benefit.documentary_verified', 'auditable_id' => BenefitPayment::sole()->id]);
     }
 
     public function test_confirmed_claim_saves_a_snapshot_audit_and_shared_history_and_remains_viewable(): void
@@ -313,7 +252,7 @@ class PayoutDetailsTest extends TestCase
 
         $modal = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)
             ->assertSee('Payout Details')->assertSee('Synthetic Claim Program')->assertSee('2026-Q4')
-            ->set('form.identity_checked', true)->set('form.authorization_checked', true)->call('reviewClaim')->assertSee('Confirm Cash Release');
+            ->call('startClaim')->set('form.claimant_type', 'SELF')->set('form.receipt_confirmed', true)->assertSee('Confirm Benefit Claim');
 
         $this->assertDatabaseCount('benefit_payments', 0);
         $modal->call('confirmClaim')->assertSee('Claim recorded successfully.')->assertDispatched('payout-claimed');
@@ -323,7 +262,7 @@ class PayoutDetailsTest extends TestCase
         $this->assertTrue($entry->fresh()->claimed_at->equalTo(now()));
         $this->assertSame($entry->id, $payment->benefit_entitlement_id);
         $this->assertSame('Synthetic Recipient', $payment->claimant_name);
-        $this->assertSame('+639170000001', $payment->claimant_contact);
+        $this->assertNull($payment->claimant_contact);
         $this->assertSame($staff->id, $payment->recorded_by);
         $this->assertTrue($payment->paid_at->equalTo(now()));
         $this->assertDatabaseHas('benefit_schedule_recipients', ['benefit_entitlement_id' => $entry->id, 'outcome' => 'CLAIMED']);
@@ -336,7 +275,7 @@ class PayoutDetailsTest extends TestCase
         $modal->call('open', 'benefit', $entry->id)->assertSee('Claim Information')
             ->assertSee('Synthetic Recipient')->assertSee('Claimed')
             ->assertDontSee('Relationship')->assertDontSee('Contact number')->assertDontSee('Authorization verification')
-            ->call('confirmClaim')->assertSee('Review and confirm the payout details');
+            ->call('confirmClaim')->assertSee('Open the claim form');
         $this->assertDatabaseCount('benefit_payments', 1);
     }
 
@@ -345,10 +284,10 @@ class PayoutDetailsTest extends TestCase
         $this->actingAs(User::factory()->create());
         $entry = $this->entry();
         $first = Livewire::test(Details::class)->call('open', 'benefit', $entry->id);
-        $first->call('confirmClaim')->assertSee('Review and confirm the payout details');
+        $first->call('confirmClaim')->assertSee('Open the claim form');
         $this->assertDatabaseCount('benefit_payments', 0);
-        $first->set('form.identity_checked', true)->set('form.authorization_checked', true)->call('reviewClaim');
-        $second = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)->set('form.identity_checked', true)->set('form.authorization_checked', true)->call('reviewClaim');
+        $first->call('startClaim')->set('form.claimant_type', 'SELF')->set('form.receipt_confirmed', true);
+        $second = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)->call('startClaim')->set('form.claimant_type', 'SELF')->set('form.receipt_confirmed', true);
 
         $first->call('confirmClaim');
         $second->call('confirmClaim')->assertSee('Claim not saved');
@@ -364,10 +303,10 @@ class PayoutDetailsTest extends TestCase
         $this->actingAs(User::factory()->create());
         $entry = $this->entry();
         $entry->schedule->update(['status' => $scheduleStatus, 'available_funds' => $funds]);
-        $entry->update(['status' => $status]);
+        $entry->update(['status' => $status, 'reviewed_at' => null]);
 
         Livewire::test(Details::class)->call('open', 'benefit', $entry->id)
-            ->assertViewHas('canClaim', false)->set('form.identity_checked', true)->set('form.authorization_checked', true)->call('reviewClaim')->assertSee('Claim not saved');
+            ->assertViewHas('canClaim', false)->call('confirmClaim')->assertSee('Claim not saved');
 
         $this->assertDatabaseCount('benefit_payments', 0);
     }
@@ -379,7 +318,7 @@ class PayoutDetailsTest extends TestCase
         $entry->schedule->update(['available_funds' => 0]);
 
         Livewire::test(Details::class)->call('open', 'benefit', $entry->id)->assertViewHas('canClaim', true)
-            ->set('form.identity_checked', true)->set('form.authorization_checked', true)->call('reviewClaim')
+            ->call('startClaim')->set('form.claimant_type', 'SELF')->set('form.receipt_confirmed', true)
             ->call('confirmClaim')->assertSee('Claim recorded successfully.');
 
         $this->assertDatabaseCount('benefit_payments', 1);
@@ -395,10 +334,10 @@ class PayoutDetailsTest extends TestCase
         $other->save();
         $entry->schedule->update(['available_funds' => 1000]);
 
-        $modal = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)->set('form.identity_checked', true)->set('form.authorization_checked', true)->call('reviewClaim')->call('confirmClaim');
+        $modal = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)->call('startClaim')->set('form.claimant_type', 'SELF')->set('form.receipt_confirmed', true)->call('confirmClaim');
 
         $this->assertSame('UNPAID', $other->fresh()->status->value);
-        $modal->call('open', 'benefit', $other->id)->set('form.identity_checked', true)->set('form.authorization_checked', true)->call('reviewClaim')->call('confirmClaim');
+        $modal->call('open', 'benefit', $other->id)->call('startClaim')->set('form.claimant_type', 'SELF')->set('form.receipt_confirmed', true)->call('confirmClaim');
         $this->assertDatabaseCount('benefit_payments', 2);
         $this->assertSame(2, BenefitPayment::distinct('benefit_entitlement_id')->count('benefit_entitlement_id'));
         $this->assertSame('CLAIMED', $other->fresh()->status->value);
@@ -408,7 +347,7 @@ class PayoutDetailsTest extends TestCase
     {
         $this->actingAs(User::factory()->create());
         $entry = $this->entry();
-        $modal = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)->set('form.identity_checked', true)->set('form.authorization_checked', true)->call('reviewClaim');
+        $modal = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)->call('startClaim')->set('form.claimant_type', 'SELF')->set('form.receipt_confirmed', true);
         AuditLog::creating(function (AuditLog $audit): void {
             if ($audit->action === 'benefit.claimed') {
                 throw new \RuntimeException('Synthetic audit failure');
@@ -433,33 +372,29 @@ class PayoutDetailsTest extends TestCase
         $this->actingAs(User::factory()->admin()->create());
 
         Livewire::test(Details::class)->call('open', 'benefit', $entry->id)
-            ->assertViewHas('canClaim', false)->set('form.identity_checked', true)->set('form.authorization_checked', true)->call('reviewClaim')->assertForbidden();
+            ->assertViewHas('canClaim', false)->call('startClaim')->assertForbidden();
 
         $this->assertDatabaseCount('benefit_payments', 0);
     }
 
-    public function test_representative_claim_requires_proof_and_retains_registered_claimant_details(): void
+    public function test_representative_claim_does_not_overwrite_registered_claimant_details(): void
     {
         $this->actingAs(User::factory()->create());
         $entry = $this->entry();
         $entry->schedule->update(['allow_representative' => true]);
-        $entry->seniorCitizen->update(['representative_name' => 'Synthetic Representative', 'representative_relationship' => 'Child', 'representative_contact' => '+639170000002']);
-        $modal = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)
-            ->set('form.claimant_type', 'REPRESENTATIVE')->set('form.identity_checked', true)->set('form.authorization_checked', true)->call('reviewClaim');
-
-        $modal->call('confirmClaim')->assertSee('recorded authorization');
-        $this->assertDatabaseCount('benefit_payments', 0);
-        $entry->seniorCitizen->documents()->create(['document_type' => 'AUTHORIZATION', 'path' => 'synthetic.pdf', 'original_name' => 'synthetic.pdf', 'mime_type' => 'application/pdf', 'size' => 100]);
-        $modal->set('form.identity_checked', true)->set('form.authorization_checked', true)->call('reviewClaim')->call('confirmClaim')->assertSee('Claim recorded successfully.');
-
-        $this->assertDatabaseHas('benefit_payments', ['benefit_entitlement_id' => $entry->id, 'claimant_type' => 'REPRESENTATIVE', 'claimant_name' => 'Synthetic Representative', 'claimant_relationship' => 'Child', 'claimant_contact' => '+639170000002']);
+        $entry->seniorCitizen->update(['representative_name' => 'Registered Representative']);
+        $this->claimForm($entry, 'REPRESENTATIVE')->set('form.claimant_name', 'Actual Representative')
+            ->set('form.claimant_relationship', 'Child')->set('form.presented_id_type', 'Government ID')
+            ->set('form.authorization_checked', true)->call('confirmClaim')->assertSee('Claim recorded successfully.');
+        $this->assertDatabaseHas('benefit_payments', ['benefit_entitlement_id' => $entry->id, 'claimant_name' => 'Actual Representative']);
+        $this->assertSame('Registered Representative', $entry->seniorCitizen->fresh()->representative_name);
     }
 
     public function test_changed_claimant_details_require_a_fresh_confirmation(): void
     {
         $this->actingAs(User::factory()->create());
         $entry = $this->entry();
-        $modal = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)->set('form.identity_checked', true)->set('form.authorization_checked', true)->call('reviewClaim');
+        $modal = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)->call('startClaim')->set('form.claimant_type', 'SELF')->set('form.receipt_confirmed', true);
         $entry->seniorCitizen->update(['first_name' => 'Changed']);
 
         $modal->call('confirmClaim')->assertSee('The claimant details changed.');
@@ -467,27 +402,16 @@ class PayoutDetailsTest extends TestCase
         $this->assertDatabaseCount('benefit_payments', 0);
     }
 
-    public function test_reversed_claims_remain_in_payout_history_when_a_replacement_payment_is_recorded(): void
+    public function test_historical_reversals_remain_visible_when_a_replacement_is_recorded(): void
     {
-        $staff = User::factory()->create();
-        $this->actingAs($staff);
+        $this->actingAs(User::factory()->create());
         $entry = $this->entry();
-        $modal = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)->set('form.identity_checked', true)->set('form.authorization_checked', true)->call('reviewClaim')->call('confirmClaim');
-        $original = BenefitPayment::sole();
-        $this->actingAs(User::factory()->admin()->create());
-        app(BenefitPayments::class)->reverse($original, 'Synthetic correction to payment');
-        $this->actingAs($staff);
-
-        $modal->call('open', 'benefit', $entry->id)->set('form.identity_checked', true)->set('form.authorization_checked', true)->call('reviewClaim')->call('confirmClaim')
-            ->call('open', 'benefit', $entry->id)->assertDontSee($original->reference_number)->assertSee('Reversed claim')->assertSee('Synthetic correction to payment');
-
-        $this->assertDatabaseCount('benefit_payments', 2);
-        $this->assertSame(1, BenefitPayment::whereNull('reversed_at')->count());
-        $this->assertNotNull($original->fresh()->reversed_at);
-        $replacement = BenefitPayment::latest('id')->first();
+        $original = $this->historicalPayment($entry, ['reversed_at' => now(), 'reversal_reason' => 'Synthetic historical correction']);
+        $modal = $this->claimForm($entry)->call('confirmClaim')->call('open', 'benefit', $entry->id)
+            ->assertDontSee($original->reference_number)->assertSee('Reversed claim')->assertSee('Synthetic historical correction');
+        $replacement = BenefitPayment::whereNull('reversed_at')->sole();
         $this->assertSame([$replacement->id, $original->id], $modal->viewData('record')->payments->modelKeys());
-        $history = Livewire::test(SeniorRecord::class, ['seniorId' => $entry->senior_citizen_id])
-            ->assertDontSee($replacement->reference_number)->assertDontSee($original->reference_number)->assertDontSee('Reversed claim')->assertSee('Claimed');
+        $history = Livewire::test(SeniorRecord::class, ['seniorId' => $entry->senior_citizen_id])->assertDontSee('Reversed claim');
         $this->assertSame([$replacement->id], $history->viewData('entitlements')->first()->payments->modelKeys());
     }
 
@@ -497,13 +421,33 @@ class PayoutDetailsTest extends TestCase
         $entry = $this->entry();
         $entry->program->update(['government_level' => 'NATIONAL']);
         $entry->schedule->update(['requirements' => 'Synthetic identity document']);
-        $modal = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)->set('form.identity_checked', true)->set('form.authorization_checked', true)->call('reviewClaim');
+        $modal = Livewire::test(Details::class)->call('open', 'benefit', $entry->id)->call('startClaim')->set('form.claimant_type', 'SELF')->set('form.receipt_confirmed', true);
 
         $modal->call('confirmClaim')->assertSee('Confirm the announced requirements');
         $this->assertDatabaseCount('benefit_payments', 0);
-        $modal->set('form.requirements_checked', true)->set('form.identity_checked', true)->set('form.authorization_checked', true)->call('reviewClaim')->call('confirmClaim')
+        $modal->set('form.requirements_checked', true)->call('confirmClaim')
             ->assertSee('Claim recorded successfully.');
         $this->assertDatabaseHas('benefit_payments', ['benefit_entitlement_id' => $entry->id, 'external_reference' => null]);
+    }
+
+    private function claimForm(BenefitEntitlement $entry, string $type = 'SELF')
+    {
+        return Livewire::test(Details::class)->call('open', 'benefit', $entry->id)->call('startClaim')
+            ->set('form.claimant_type', $type)->set('form.receipt_confirmed', true);
+    }
+
+    private function historicalPayment(BenefitEntitlement $entry, array $attributes): BenefitPayment
+    {
+        $payment = BenefitPayment::create($attributes + [
+            'benefit_entitlement_id' => $entry->id, 'benefit_schedule_id' => $entry->benefit_schedule_id,
+            'reference_number' => 'SYNTHETIC-HISTORY', 'amount' => $entry->amount, 'claimant_type' => 'SELF',
+            'claimant_name' => $entry->seniorCitizen->full_name, 'recorded_by' => auth()->id(), 'paid_at' => now(),
+        ]);
+        if (! $payment->reversed_at) {
+            $entry->update(['status' => 'CLAIMED', 'claimed_at' => now()]);
+        }
+
+        return $payment;
     }
 
     private function entry(): BenefitEntitlement
@@ -514,6 +458,8 @@ class PayoutDetailsTest extends TestCase
         $schedule = BenefitSchedule::create(['program_id' => $program->id, 'reference_number' => 'SYN-CLAIM', 'period_key' => '2026-Q4', 'eligibility_on' => today(), 'scheduled_at' => now()->subHour(), 'location' => 'Synthetic venue', 'barangay_ids' => [], 'rule_snapshot' => [], 'amount' => 500, 'available_funds' => 500, 'status' => 'APPROVED', 'created_by' => auth()->id(), 'approved_by' => auth()->id(), 'approved_at' => now()]);
         $entry = BenefitEntitlement::create(['program_id' => $program->id, 'senior_citizen_id' => $senior->id, 'benefit_schedule_id' => $schedule->id, 'period_key' => '2026-Q4', 'eligibility_on' => today(), 'amount' => 500, 'status' => 'UNPAID', 'reviewed_at' => now(), 'reviewed_by' => auth()->id(), 'rule_snapshot' => []]);
         BenefitScheduleRecipient::create(['benefit_schedule_id' => $schedule->id, 'benefit_entitlement_id' => $entry->id, 'outcome' => 'SELECTED']);
+
+        app(BenefitScheduling::class)->start($schedule);
 
         return $entry;
     }

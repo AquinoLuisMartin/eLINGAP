@@ -110,27 +110,31 @@ class RegistryFiltersTest extends TestCase
             ->assertViewHas('seniorCitizens', fn ($records) => $records->modelKeys() === [$second->id, $first->id]);
     }
 
-    public function test_registration_status_filter_offers_deceased_transferred_and_all_statuses(): void
+    public function test_registration_status_filter_defaults_to_living_records_and_can_show_deceased(): void
     {
         $this->actingAs(User::factory()->create());
         $barangay = Barangay::create(['name' => 'Synthetic North', 'code' => 'SYN-N']);
         $verified = $this->senior($barangay);
         $deceased = $this->senior($barangay, ['status' => 'DECEASED']);
         $transferred = $this->senior($barangay, ['status' => 'TRANSFERRED']);
-        $component = Livewire::test(Index::class);
+        $program = Program::create(['name' => 'Synthetic Program', 'agency' => 'Synthetic Agency', 'status' => 'ACTIVE']);
+        $deceased->beneficiaries()->create(['program_id' => $program->id, 'enrolled_on' => today(), 'status' => 'ACTIVE']);
+        $component = Livewire::test(Index::class)
+            ->assertViewHas('seniorCitizens', fn ($records) => $records->modelKeys() === [$transferred->id, $verified->id]);
 
         $document = new \DOMDocument;
         @$document->loadHTML($component->html());
         $options = (new \DOMXPath($document))->query('//select[@name="status"]/option');
-        $this->assertSame(['' => 'All statuses', 'DECEASED' => 'Deceased', 'TRANSFERRED' => 'Transferred'],
+        $this->assertSame(['' => 'Living records', 'DECEASED' => 'Deceased', 'TRANSFERRED' => 'Transferred'],
             collect($options)->mapWithKeys(fn ($option) => [$option->getAttribute('value') => trim($option->textContent)])->all());
 
         $component->set('status', 'DECEASED')
             ->assertViewHas('seniorCitizens', fn ($records) => $records->modelKeys() === [$deceased->id])
+            ->assertViewHas('seniorCitizens', fn ($records) => $records->first()->activeAssignments->isEmpty())
             ->set('status', 'TRANSFERRED')
             ->assertViewHas('seniorCitizens', fn ($records) => $records->modelKeys() === [$transferred->id])
             ->set('status', '')
-            ->assertViewHas('seniorCitizens', fn ($records) => $records->modelKeys() === [$transferred->id, $deceased->id, $verified->id]);
+            ->assertViewHas('seniorCitizens', fn ($records) => $records->modelKeys() === [$transferred->id, $verified->id]);
     }
 
     public function test_program_filter_counts_and_paginates_active_assignments(): void

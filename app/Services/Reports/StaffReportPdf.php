@@ -23,15 +23,15 @@ class StaffReportPdf
 
     public function renderScheduleMasterlist(array $data): string
     {
-        $pdf = $this->document();
+        $pdf = $this->document('landscape');
         $canvas = $pdf->getCanvas();
         $metrics = $pdf->getFontMetrics();
         $font = $metrics->getFont('Inter');
         $bold = $metrics->getFont('Inter', 'bold');
-        $columns = [66, 154, 103, 72, 75, 65];
+        $columns = [68, 126, 66, 57, 71, 54, 76, 93, 82, 87];
         $margin = 30;
         $tableWidth = array_sum($columns);
-        $schedule = $data['filterLabels']['Schedule'].' / '.$data['filterLabels']['Program'];
+        $schedule = implode(' / ', array_filter($data['filterLabels']));
         $drawHeading = function (bool $firstPage) use ($canvas, $metrics, $font, $bold, $columns, $margin, $tableWidth, $schedule, $data): int {
             $canvas->line($margin, 64, $margin + $tableWidth, 64, [0.2, 0.25, 0.32], 0.6);
             $canvas->text($margin, 73, $data['title'], $bold, 15);
@@ -46,14 +46,16 @@ class StaffReportPdf
                 }
             }
             $y += 5;
-            $canvas->filled_rectangle($margin, $y, $tableWidth, 21, [0.91, 0.93, 0.96]);
+            $canvas->filled_rectangle($margin, $y, $tableWidth, 32, [0.91, 0.93, 0.96]);
             $x = $margin;
             foreach ($data['headings'] as $index => $heading) {
-                $canvas->text($x + 5, $y + 5, $heading, $bold, 9);
+                foreach ($this->wrapText($heading, $columns[$index] - 10, $metrics, $bold) as $line => $label) {
+                    $canvas->text($x + 5, $y + 5 + $line * 12, $label, $bold, 9);
+                }
                 $x += $columns[$index];
             }
 
-            return $y + 21;
+            return $y + 32;
         };
 
         $y = $drawHeading(true);
@@ -63,7 +65,7 @@ class StaffReportPdf
             foreach ($row as $index => $value) {
                 $cells[] = $this->wrapText((string) $value, $columns[$index] - 10, $metrics, $font);
             }
-            $height = 10 + 12 * max(array_map(count(...), $cells));
+            $height = max(28, 10 + 12 * max(array_map(count(...), $cells)));
             if ($y + $height > $canvas->get_height() - 42) {
                 $canvas->new_page();
                 $y = $drawHeading(false);
@@ -116,10 +118,11 @@ class StaffReportPdf
         return [...$lines, $line];
     }
 
-    private function document(): Dompdf
+    private function document(string $orientation = 'portrait'): Dompdf
     {
         $options = new Options;
         $options->setDefaultPaperSize('a4');
+        $options->setDefaultPaperOrientation($orientation);
         $options->setIsRemoteEnabled(false);
         $options->setIsPhpEnabled(false);
         $options->setChroot([storage_path('app'), resource_path('fonts')]);

@@ -44,6 +44,7 @@ class BenefitScheduling
             if ($barangays && Barangay::query()->whereIn('id', $barangays)->where('is_active', true)->count() !== count($barangays)) {
                 throw ValidationException::withMessages(['form.barangay_ids' => 'Select active barangays only.']);
             }
+            $data['barangay_ids'] = array_values($barangays);
             if ($amount = $this->eligibility->fixedAmount($program)) {
                 $data['amount'] = $amount;
                 $data['eligibility_on'] = Carbon::parse($data['scheduled_at'])->toDateString();
@@ -84,35 +85,6 @@ class BenefitScheduling
         });
     }
 
-    public function review(BenefitEntitlement $entitlement, bool $include, string $note): void
-    {
-        Gate::authorize('manage', BenefitSchedule::class);
-        DB::transaction(function () use ($entitlement, $include, $note): void {
-            $schedule = BenefitSchedule::query()->lockForUpdate()->findOrFail($entitlement->benefit_schedule_id);
-            $entitlement = BenefitEntitlement::query()->lockForUpdate()->findOrFail($entitlement->id);
-            abort_unless($schedule->status === 'DRAFT' && ! $schedule->preparation_token && ! $schedule->preparation_failed_at && $entitlement->benefit_schedule_id === $schedule->id, 409, 'Wait for recipient preparation to finish.');
-            if ($include) {
-                $senior = SeniorCitizen::query()->lockForUpdate()->findOrFail($entitlement->senior_citizen_id);
-                $rules = $this->eligibility->rulesFor($schedule->program, $entitlement->rule_snapshot);
-                $date = isset($rules['claim_window_months']) ? $this->eligibility->preparationDate($schedule, $rules) : $entitlement->eligibility_on;
-                if ($reason = $this->eligibility->reason($senior, $rules, $date, $entitlement->milestone_age)) {
-                    throw ValidationException::withMessages(['review' => $reason]);
-                }
-                if (! $this->eligibility->barangayIsIncluded($senior, $schedule)) {
-                    throw ValidationException::withMessages(['review' => 'The senior is outside the selected barangays.']);
-                }
-                if ($entitlement->reviewed_at && $entitlement->reviewed_by === auth()->id() && $entitlement->review_note === $note) {
-                    return;
-                }
-            } else {
-                abort_if(trim($note) === '', 422, 'An exclusion reason is required.');
-                $schedule->recipients()->updateOrCreate(['benefit_entitlement_id' => $entitlement->id], ['outcome' => 'EXCLUDED']);
-            }
-            $entitlement->update(['reviewed_by' => auth()->id(), 'reviewed_at' => now(), 'review_note' => $note, 'benefit_schedule_id' => $include ? $schedule->id : null]);
-            BenefitAudit::record('benefit.recipient_reviewed', $entitlement, ['included' => $include, 'schedule_id' => $schedule->id, 'note' => $note]);
-        });
-    }
-
     public function publish(BenefitSchedule $schedule): void
     {
         Gate::authorize('manage', BenefitSchedule::class);
@@ -123,29 +95,42 @@ class BenefitScheduling
             abort_if($schedule->preparation_token, 409, 'Wait for recipient preparation to finish before publishing.');
             abort_if($schedule->preparation_failed_at, 409, 'Refresh the eligibility list before publishing.');
             abort_unless($schedule->program->status === 'ACTIVE', 422, 'The program is not active.');
-            $requiresReview = $this->eligibility->requiresRecipientReview($schedule);
+            $schedule->entitlements()->where('status', BenefitStatus::Pending)
+                ->whereHas('seniorCitizen', fn ($query) => $query->where('status', 'DECEASED')->whereNotNull('death_declared_at'))
+                ->whereDoesntHave('payments', fn ($query) => $query->whereNull('reversed_at'))->update(['benefit_schedule_id' => null]);
             $recipientCount = $schedule->entitlements()->count();
             if (! $recipientCount || $schedule->entitlements()->where(fn ($query) => $query->whereNull('amount')
-                ->orWhere('status', '!=', BenefitStatus::Pending)->when($requiresReview, fn ($query) => $query->orWhereNull('reviewed_at')))->exists()) {
-                throw ValidationException::withMessages(['publish' => $requiresReview
-                    ? 'Review every included recipient and set an amount before publishing.'
-                    : 'The schedule must have eligible recipients with pending benefits and payout amounts before publishing.']);
+                ->orWhere('status', '!=', BenefitStatus::Pending))->exists()) {
+                throw ValidationException::withMessages(['publish' => 'The schedule must have eligible recipients with pending benefits and payout amounts before publishing.']);
+            }
+            if ($schedule->entitlements()->whereHas('payments', fn ($query) => $query->whereNull('reversed_at'))->exists()) {
+                throw ValidationException::withMessages(['publish' => 'A recipient has already been paid for this benefit.']);
             }
             $requiredFunds = $schedule->entitlements()->sum('amount');
             $enrolledOnly = $this->eligibility->rulesFor($schedule->program, $schedule->rule_snapshot)['enrolled_only'] ?? false;
             $schedule->entitlements()->with(['seniorCitizen' => fn ($query) => $query->orderBy('id')->lockForUpdate(), 'seniorCitizen.activeAssignments', 'seniorCitizen.barangay'])->lockForUpdate()->chunkById(200, function ($entries) use ($schedule, $enrolledOnly): void {
+                $decemberConflicts = [];
+                if (in_array($schedule->program->benefit_code, Program::DECEMBER_PROGRAMS, true)) {
+                    foreach ($entries->groupBy($this->eligibility->decemberClaimYear(...)) as $year => $yearEntries) {
+                        $seniorIds = $yearEntries->pluck('senior_citizen_id');
+                        $decemberConflicts[$year] = $this->eligibility->decemberClaims((string) $year)->whereIn('senior_citizen_id', $seniorIds)->select('senior_citizen_id')
+                            ->union($this->eligibility->otherDecemberBatch((string) $year, $schedule->id)->whereIn('senior_citizen_id', $seniorIds)->select('senior_citizen_id'))
+                            ->union($this->eligibility->legacyDecemberClaims((string) $year)->whereIn('senior_citizen_id', $seniorIds)->select('senior_citizen_id'))
+                            ->pluck('senior_citizen_id')->flip();
+                    }
+                }
                 foreach ($entries as $entry) {
                     $senior = $entry->seniorCitizen;
                     $rules = $this->eligibility->rulesFor($schedule->program, $entry->rule_snapshot);
                     $date = isset($rules['claim_window_months']) ? $this->eligibility->preparationDate($schedule, $rules) : $entry->eligibility_on;
-                    if ($reason = $this->eligibility->reason($senior, $rules, $date, $entry->milestone_age)) {
+                    if ($reason = $this->eligibility->payoutReason($senior, $schedule->program, $rules, $date, $entry->milestone_age)) {
                         throw ValidationException::withMessages(['publish' => $reason]);
                     }
                     if ($reason = $this->eligibility->mergedDecemberReason($schedule, $senior, $entry)) {
                         throw ValidationException::withMessages(['publish' => $reason]);
                     }
-                    if (($entry->rule_snapshot['merged_december_year'] ?? false) && $this->eligibility->hasDecemberClaim($senior, $this->eligibility->decemberClaimYear($entry))) {
-                        throw ValidationException::withMessages(['publish' => 'December assistance was already claimed for this year.']);
+                    if (($decemberConflicts[$this->eligibility->decemberClaimYear($entry)] ?? null)?->has($senior->id)) {
+                        throw ValidationException::withMessages(['publish' => 'December assistance is already scheduled or claimed for this year.']);
                     }
                     if (! $this->eligibility->barangayIsIncluded($senior, $schedule)) {
                         throw ValidationException::withMessages(['publish' => 'A recipient is outside the selected barangays.']);
@@ -174,9 +159,10 @@ class BenefitScheduling
                 $now = now();
                 BenefitScheduleRecipient::query()->upsert($entries->map(fn ($entry) => [
                     'benefit_schedule_id' => $schedule->id, 'benefit_entitlement_id' => $entry->id,
-                    'outcome' => 'PENDING', 'created_at' => $now, 'updated_at' => $now,
-                ])->all(), ['benefit_schedule_id', 'benefit_entitlement_id'], ['outcome', 'updated_at']);
+                    'outcome' => 'UNCLAIMED', 'allocated_amount' => $entry->amount, 'created_at' => $now, 'updated_at' => $now,
+                ])->all(), ['benefit_schedule_id', 'benefit_entitlement_id'], ['outcome', 'allocated_amount', 'updated_at']);
             });
+            $schedule->entitlements()->update(['status' => BenefitStatus::Unclaimed]);
             $schedule->forceFill(['status' => 'APPROVED', 'published_at' => now()])->save();
             BenefitAudit::record('benefit.schedule_published', $schedule, ['recipient_count' => $recipientCount, 'amount' => $requiredFunds]);
         }, 3);
@@ -187,11 +173,39 @@ class BenefitScheduling
         Gate::authorize('manage', BenefitSchedule::class);
         DB::transaction(function () use ($schedule): void {
             $schedule = BenefitSchedule::query()->with('program')->lockForUpdate()->findOrFail($schedule->id);
-            abort_unless($schedule->isPublished() && ! $schedule->isOngoing() && $schedule->scheduled_at->lte(now()), 409, 'Start a published payout once its scheduled time has arrived.');
+            abort_unless($schedule->isPublished() && ! $schedule->isOngoing(), 409, 'Only scheduled payouts can be started.');
+            abort_unless($schedule->entitlements()->exists(), 422, 'Include at least one beneficiary before starting.');
             abort_unless($schedule->program->status === 'ACTIVE', 422, 'The program is not active.');
-            $schedule->forceFill(['started_at' => now()])->save();
+            $schedule->forceFill(['started_at' => now(), 'started_by' => auth()->id()])->save();
             BenefitAudit::record('benefit.schedule_started', $schedule);
         });
+    }
+
+    public function edit(BenefitSchedule $schedule, array $data): void
+    {
+        Gate::authorize('manage', BenefitSchedule::class);
+        $data = validator($data, [
+            'batch_name' => ['required', 'string', 'max:100'], 'location' => ['required', 'string', 'max:250'],
+            'scheduled_at' => ['required', 'date_format:Y-m-d\TH:i'],
+            'ends_at' => ['required', 'date_format:Y-m-d\TH:i', 'after:scheduled_at'],
+            'remarks' => ['nullable', 'string', 'max:1500'],
+        ])->validate();
+        $start = Carbon::parse($data['scheduled_at']);
+        $end = Carbon::parse($data['ends_at']);
+        if (! $start->isSameDay($end)) {
+            throw ValidationException::withMessages(['edit.ends_at' => 'Choose an end time on the same payout date.']);
+        }
+        DB::transaction(function () use ($schedule, $data, $start): void {
+            Program::query()->lockForUpdate()->findOrFail($schedule->program_id);
+            $schedule = BenefitSchedule::query()->lockForUpdate()->findOrFail($schedule->id);
+            abort_unless($schedule->canEdit() && ! $schedule->preparation_token, 409, 'The payout can only be edited before processing.');
+            $rules = $this->eligibility->rulesFor($schedule->program, $schedule->rule_snapshot);
+            if ((isset($rules['payout_month']) && $start->month !== (int) $rules['payout_month']) || $start->lt($schedule->eligibility_on)) {
+                throw ValidationException::withMessages(['edit.scheduled_at' => 'Choose a date that satisfies the program payout month and eligibility date.']);
+            }
+            $schedule->fill($data)->save();
+            BenefitAudit::record('benefit.schedule_edited', $schedule, ['fields' => array_keys($schedule->getChanges())]);
+        }, 3);
     }
 
     public function fund(BenefitSchedule $schedule, ?string $amount): void
@@ -228,15 +242,33 @@ class BenefitScheduling
         });
     }
 
-    public function close(BenefitSchedule $schedule): void
+    public function close(BenefitSchedule $schedule, bool $confirmed, ?array $reviewedSummary = null): void
     {
         Gate::authorize('manage', BenefitSchedule::class);
-        DB::transaction(function () use ($schedule): void {
+        abort_unless($confirmed, 422, 'Confirm that recorded claims reflect the actual distribution.');
+        DB::transaction(function () use ($schedule, $reviewedSummary): void {
             $schedule = BenefitSchedule::query()->lockForUpdate()->findOrFail($schedule->id);
             abort_unless($schedule->canProcess(), 409, 'Start the payout before closing it.');
+            $schedule->entitlements()->whereNotNull('release_held_by')
+                ->whereDoesntHave('seniorCitizen', fn ($query) => $query->withoutDeathDeclaration())
+                ->update(['release_held_by' => null, 'release_session' => null]);
+            abort_if($schedule->entitlements()->whereNotNull('release_held_by')->exists(), 409, 'Resolve the reserved releases before finalizing.');
+            if ($reviewedSummary !== null && $reviewedSummary != $schedule->distributionSummary()) {
+                throw ValidationException::withMessages(['closeConfirmed' => 'The distribution changed. Cancel and reopen Finalize Payout to review the latest totals.']);
+            }
             $schedule->entitlements()->whereIn('status', [BenefitStatus::Pending, BenefitStatus::Unpaid])->update(['status' => BenefitStatus::Unclaimed->value]);
-            $schedule->recipients()->whereHas('entitlement', fn ($query) => $query->where('status', BenefitStatus::Unclaimed))->update(['outcome' => 'UNCLAIMED']);
-            $schedule->update(['status' => 'CLOSED', 'closed_at' => now()]);
+            $schedule->entitlements()->select(['id', 'status', 'amount'])->withExists([
+                'seniorCitizen as recipient_is_living' => fn ($query) => $query->withoutDeathDeclaration(),
+                'payments as batch_payment_exists' => fn ($query) => $query->where('benefit_schedule_id', $schedule->id)->whereNull('reversed_at'),
+            ])->chunkById(200, function ($entries) use ($schedule): void {
+                $now = now();
+                BenefitScheduleRecipient::query()->upsert($entries->map(fn ($entry) => [
+                    'benefit_schedule_id' => $schedule->id, 'benefit_entitlement_id' => $entry->id,
+                    'outcome' => $entry->recipient_is_living || $entry->batch_payment_exists ? $entry->status->value : 'EXCLUDED',
+                    'allocated_amount' => $entry->amount, 'created_at' => $now, 'updated_at' => $now,
+                ])->all(), ['benefit_schedule_id', 'benefit_entitlement_id'], ['outcome', 'allocated_amount', 'updated_at']);
+            });
+            $schedule->forceFill(['status' => 'CLOSED', 'closed_at' => now(), 'closed_by' => auth()->id()])->save();
             BenefitAudit::record('benefit.schedule_closed', $schedule);
         });
     }
@@ -252,19 +284,30 @@ class BenefitScheduling
             abort_unless($target->status === 'DRAFT' && $target->program_id === $entitlement->program_id, 422, 'Use a draft schedule for the same program.');
             abort_if($target->preparation_token || $target->preparation_failed_at, 409, 'Finish preparing the destination list before rescheduling.');
             abort_if($entitlement->status === BenefitStatus::Claimed, 409, 'Claimed benefits cannot be rescheduled.');
+            abort_if($entitlement->payments()->whereNull('reversed_at')->exists(), 409, 'This entitlement has already been paid.');
             if ($entitlement->benefit_schedule_id) {
                 abort_unless($schedules->get($entitlement->benefit_schedule_id)?->status === 'CLOSED', 409, 'Close the previous schedule before rescheduling.');
                 abort_unless($entitlement->status === BenefitStatus::Unclaimed, 409, 'Only unclaimed benefits from a completed payout can be rescheduled.');
             }
-            $senior = $entitlement->seniorCitizen;
+            $senior = SeniorCitizen::query()->lockForUpdate()->findOrFail($entitlement->senior_citizen_id);
+            abort_unless($target->program->status === 'ACTIVE', 422, 'The program is not active.');
             abort_unless($this->eligibility->barangayIsIncluded($senior, $target), 422, 'The barangay is outside this batch.');
             $rules = $this->eligibility->rulesFor($target->program, $entitlement->rule_snapshot);
             $date = isset($rules['claim_window_months']) ? $target->scheduled_at->copy()->startOfDay() : $entitlement->eligibility_on;
-            if ($reason = $this->eligibility->reason($senior, $rules, $date, $entitlement->milestone_age)) {
+            if ($reason = $this->eligibility->payoutReason($senior, $target->program, $rules, $date, $entitlement->milestone_age)) {
                 throw ValidationException::withMessages(['reschedule' => $reason]);
             }
             if ($reason = $this->eligibility->mergedDecemberReason($target, $senior, $entitlement)) {
                 throw ValidationException::withMessages(['reschedule' => $reason]);
+            }
+            abort_if(($rules['enrolled_only'] ?? false) && ! $senior->activeAssignments()->where('program_id', $target->program_id)->exists(), 422, 'The beneficiary is no longer enrolled.');
+            abort_if($this->eligibility->legacyPeriodPayouts($target->program_id, $rules['cadence'], $entitlement->period_key, true)
+                ?->where('senior_citizen_id', $senior->id)->exists(), 409, 'This entitlement already has a legacy payout.');
+            if (in_array($target->program->benefit_code, Program::DECEMBER_PROGRAMS, true)) {
+                $year = $this->eligibility->decemberClaimYear($entitlement);
+                abort_if($this->eligibility->hasDecemberClaim($senior, $year)
+                    || $this->eligibility->otherDecemberBatch($year, $target->id)->where('senior_citizen_id', $senior->id)->exists(),
+                    409, 'December assistance is already scheduled or claimed for this year.');
             }
             if (isset($entitlement->rule_snapshot['merged_december_year'])) {
                 $year = $this->eligibility->decemberClaimYear($entitlement);

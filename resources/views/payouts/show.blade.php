@@ -16,7 +16,7 @@
         <div><dt>Scheduled</dt><dd>{{ $payout->schedule->scheduled_on->format('M j, Y') }}</dd></div>
     </dl>
 </section>
-@if ($payout->status === \App\Enums\PayoutStatus::Pending)
+@if ($payout->status === \App\Enums\PayoutStatus::Pending && $payout->schedule->status === 'ONGOING' && auth()->user()->can('update', $payout))
     <form method="POST" action="{{ route('payouts.status.update', $payout) }}" id="payout-release-form" data-beneficiary="{{ $payout->seniorCitizen->full_name }}" data-program="{{ $payout->schedule->program->name }}" data-amount="{{ \App\Support\PhilippineCurrency::format($payout->amount) }}" class="panel grid max-w-2xl gap-5">
         @csrf
         @method('PATCH')
@@ -39,6 +39,8 @@
         <label class="flex items-start gap-3"><input class="mt-1" type="checkbox" name="osca_id_checked" value="1" required @checked(old('osca_id_checked'))><span>{{ $payout->seniorCitizen->osca_id_number ? 'Original OSCA ID checked' : 'Senior identity checked' }}</span></label>
         <div class="staff-form-actions"><x-button type="submit">Confirm &amp; release payout</x-button></div>
     </form>
+@elseif ($payout->status === \App\Enums\PayoutStatus::Pending)
+    <a class="secondary-button" href="{{ route('payout-schedules.show', $payout->schedule) }}">View payout batch</a>
 @else
     <section class="panel">
         <h3 class="mb-5 text-base font-semibold">Release record</h3>
@@ -50,15 +52,4 @@
         </dl>
     </section>
 @endif
-@can('reverse', $payout)
-    @if ($payout->status === \App\Enums\PayoutStatus::Released)
-        <form method="POST" action="{{ route('payouts.reverse', $payout) }}" class="panel mt-6 grid max-w-2xl gap-5" data-confirm="The original release stays in the audit history." data-confirm-title="Reverse this released payout?" data-confirm-label="Reverse payout" data-confirm-tone="danger">
-            @csrf
-            @method('PATCH')
-            <h3 class="text-base font-semibold">Reverse payout</h3>
-            <label class="ui-field">Reason for reversal<textarea class="w-full" name="reason" rows="4" required minlength="10" maxlength="1000">{{ old('reason') }}</textarea></label>
-            <div class="staff-form-actions"><x-button type="submit" variant="danger">Reverse payout</x-button></div>
-        </form>
-    @endif
-@endcan
 @endsection

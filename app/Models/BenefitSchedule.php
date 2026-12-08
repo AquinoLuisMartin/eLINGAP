@@ -10,9 +10,11 @@ use Illuminate\Database\Eloquent\Casts\Json;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use UnexpectedValueException;
 
-#[Fillable(['program_id', 'reference_number', 'period_key', 'eligibility_on', 'scheduled_at', 'ends_at', 'location', 'batch_name', 'barangay_ids', 'requirements', 'allow_representative', 'amount', 'available_funds', 'rule_snapshot', 'status', 'created_by', 'approved_by', 'approved_at', 'closed_at'])]
+#[Fillable(['program_id', 'reference_number', 'period_key', 'eligibility_on', 'scheduled_at', 'ends_at', 'location', 'batch_name', 'remarks', 'barangay_ids', 'requirements', 'allow_representative', 'amount', 'available_funds', 'rule_snapshot', 'status', 'created_by', 'approved_by', 'approved_at', 'closed_at'])]
 class BenefitSchedule extends Model
 {
     protected function casts(): array
@@ -27,22 +29,28 @@ class BenefitSchedule extends Model
 
     public function isOngoing(): bool
     {
-        return $this->isPublished() && ($this->started_at !== null || ($this->published_at === null && $this->scheduled_at->lte(now())));
+        return $this->isPublished() && $this->started_at !== null;
     }
 
     public function canProcess(): bool
     {
-        return $this->isOngoing() && $this->scheduled_at->lte(now());
+        return $this->isOngoing();
+    }
+
+    public function isWithinPayoutWindow(Carbon $time): bool
+    {
+        return $time->gte($this->started_at ?? $this->scheduled_at)
+            && $time->lte($this->ends_at ?? $this->scheduled_at->copy()->endOfDay());
+    }
+
+    public function canEdit(): bool
+    {
+        return ($this->status === 'DRAFT' || $this->isPublished()) && ! $this->isOngoing();
     }
 
     public function claimIsPending(BenefitStatus $status): bool
     {
-        return $status === $this->pendingClaimStatus() || ($this->published_at === null && $status === BenefitStatus::Unclaimed);
-    }
-
-    public function pendingClaimStatus(): BenefitStatus
-    {
-        return $this->published_at === null ? BenefitStatus::Unpaid : BenefitStatus::Pending;
+        return in_array($status, [BenefitStatus::Pending, BenefitStatus::Unpaid, BenefitStatus::Unclaimed], true);
     }
 
     public function workflowLabel(): string
@@ -86,6 +94,21 @@ class BenefitSchedule extends Model
         return $this->belongsTo(Program::class);
     }
 
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function starter(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'started_by');
+    }
+
+    public function closer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'closed_by');
+    }
+
     public function entitlements(): HasMany
     {
         return $this->hasMany(BenefitEntitlement::class);
@@ -93,13 +116,43 @@ class BenefitSchedule extends Model
 
     public function listedEntitlements(): Builder
     {
-        return BenefitEntitlement::query()->select(['id', 'benefit_schedule_id', 'senior_citizen_id', 'period_key', 'amount', 'status', 'reviewed_at'])
+        return BenefitEntitlement::query()->select(['id', 'benefit_schedule_id', 'senior_citizen_id', 'period_key', 'amount', 'status'])
             ->where(fn ($query) => $query->where('benefit_schedule_id', $this->id)
                 ->when($this->status === 'CLOSED', fn ($query) => $query->orWhereIn('id', $this->recipients()->whereIn('outcome', ['CLAIMED', 'UNCLAIMED', 'REVERSED'])->select('benefit_entitlement_id'))))
-            ->when($this->status === 'CLOSED', fn ($query) => $query->addSelect(['historical_outcome' => BenefitScheduleRecipient::query()
-                ->select('outcome')->where('benefit_schedule_id', $this->id)->whereColumn('benefit_entitlement_id', 'benefit_entitlements.id')]))
+            ->when(in_array($this->status, ['DRAFT', 'APPROVED'], true), fn ($query) => $query->where(fn ($query) => $query
+                ->whereHas('seniorCitizen', fn ($senior) => $senior->withoutDeathDeclaration())
+                ->orWhereHas('payments', fn ($payments) => $payments->where('benefit_schedule_id', $this->id)->whereNull('reversed_at'))))
+            ->when($this->status === 'CLOSED', fn ($query) => $query->addSelect([
+                'historical_outcome' => $this->recipientSnapshot('outcome'),
+                'historical_amount' => $this->recipientSnapshot('allocated_amount'),
+            ])->whereNotIn('id', $this->recipients()->where('outcome', 'EXCLUDED')->select('benefit_entitlement_id')))
             ->with(['seniorCitizen:id,barangay_id,osca_id_number,first_name,middle_name,last_name,name_suffix,status', 'seniorCitizen.barangay:id,name'])
             ->orderBy('id');
+    }
+
+    public function distributionSummary(): array
+    {
+        $roster = DB::query()->fromSub($this->listedEntitlements()->reorder()->toBase(), 'roster')
+            ->selectRaw('count(*) as beneficiaries, coalesce(sum('.($this->status === 'CLOSED' ? 'coalesce(historical_amount, amount)' : 'amount').'), 0) as allocated')->first();
+        $payments = $this->payments()->whereNull('reversed_at')
+            ->selectRaw("count(*) as claimed, count(*) filter (where claimant_type = 'SELF') as personal, coalesce(sum(amount), 0) as distributed")->first();
+        $total = (int) $roster->beneficiaries;
+        $claimed = (int) $payments->claimed;
+        $allocated = (float) $roster->allocated;
+        $distributed = (float) $payments->distributed;
+
+        return [
+            'total' => $total, 'claimed' => $claimed, 'unclaimed' => max(0, $total - $claimed),
+            'personal' => (int) $payments->personal, 'representative' => $claimed - (int) $payments->personal,
+            'allocated' => $allocated, 'distributed' => $distributed, 'undistributed' => round($allocated - $distributed, 2),
+            'progress' => $total ? round(100 * $claimed / $total, 1) : 0,
+        ];
+    }
+
+    private function recipientSnapshot(string $column): Builder
+    {
+        return BenefitScheduleRecipient::query()->select($column)->where('benefit_schedule_id', $this->id)
+            ->whereColumn('benefit_entitlement_id', 'benefit_entitlements.id');
     }
 
     public function recipients(): HasMany

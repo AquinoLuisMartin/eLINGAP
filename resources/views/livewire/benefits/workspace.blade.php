@@ -42,7 +42,8 @@
                     </div>
                     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <label class="field-label"><span data-field-label>Payout location</span><input wire:model="form.location" required maxlength="250" placeholder="Enter payout venue"></label>
-                        <label class="field-label"><span data-field-label>Batch name <span class="text-xs font-normal">(optional)</span></span><input wire:model="form.batch_name" maxlength="100" placeholder="Batch 1"></label>
+                        <label class="field-label"><span data-field-label>Batch name</span><input wire:model="form.batch_name" maxlength="100" placeholder="Batch 1" required></label>
+                        <label class="field-label"><span data-field-label>Remarks (optional)</span><textarea wire:model="form.remarks" maxlength="1500" rows="2"></textarea></label>
                         @if (filled($form['program_id']) && $selectedCadence !== 'MILESTONE')
                             <label class="field-label"><span data-field-label>Benefit period</span><input wire:model.live.debounce.350ms="form.period_key" required maxlength="40"></label>
                         @endif
@@ -61,7 +62,6 @@
                     <fieldset class="min-w-0 md:col-span-2"><legend class="mb-2 text-sm font-semibold">Barangays in this batch</legend><p id="schedule-barangays-help" class="mb-2 text-xs text-slate-500">None selected = all available barangays.</p><div class="schedule-barangays grid gap-2" role="region" aria-label="Select barangays in this batch" aria-describedby="schedule-barangays-help" tabindex="0">
                         @foreach ($barangays as $barangay)<label wire:key="batch-barangay-{{ $barangay->id }}" class="text-sm"><input type="checkbox" wire:model="form.barangay_ids" value="{{ $barangay->id }}" @disabled(isset($reservedBarangays[$barangay->id]))> <span>{{ $barangay->name }}@if (isset($reservedBarangays[$barangay->id]))<small class="block text-xs text-slate-500 dark:text-slate-400">Assigned to {{ $reservedBarangays[$barangay->id] }}</small>@endif</span></label>@endforeach
                     </div></fieldset>
-                    <label class="text-sm"><input type="checkbox" wire:model="form.allow_representative"> Authorized representatives may claim under this schedule's announced instructions.</label>
                     </section>
                     <div class="staff-form-actions schedule-actions">@if ($payoutMode)<a href="{{ route('payout-schedules.index') }}" class="secondary-button">Cancel</a>@endif<x-button type="submit" wire:loading.attr="disabled">Prepare eligible recipient list</x-button><span wire:loading wire:target="createSchedule" class="text-sm" role="status">Preparing recipients...</span></div>
                 </form>
