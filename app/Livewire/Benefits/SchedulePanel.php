@@ -191,6 +191,13 @@ class SchedulePanel extends Component
         $this->notice = 'Draft cancelled. Entitlements remain pending.';
     }
 
+    public function cancelPayout(BenefitScheduling $service): void
+    {
+        $service->cancel($this->schedule(), published: true);
+        session()->flash('status', 'Payout cancelled. Unpaid benefits are available for future schedules.');
+        $this->redirectRoute('payout-schedules.history');
+    }
+
     public function previewSms(BenefitSms $service): void
     {
         $this->validate(['message' => ['required', 'string', 'max:1600']]);

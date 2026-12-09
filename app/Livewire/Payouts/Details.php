@@ -4,6 +4,7 @@ namespace App\Livewire\Payouts;
 
 use App\Models\BenefitEntitlement;
 use App\Models\BenefitSchedule;
+use App\Models\IdType;
 use App\Models\Payout;
 use App\Services\Benefits\BenefitEligibility;
 use App\Services\Benefits\BenefitPayments;
@@ -97,6 +98,7 @@ class Details extends Component
         }
         $this->resetValidation();
         $this->message = '';
+        $this->scheduleId ??= $entry->benefit_schedule_id;
         $this->claimFormOpen = true;
         $this->reviewedRecipient = $entry->seniorCitizen->full_name;
         if ($entry->schedule->isWithinPayoutWindow(now())) {
@@ -113,7 +115,7 @@ class Details extends Component
         if ($this->claimFormOpen) {
             $entry = $this->record();
             $payments = app(BenefitPayments::class);
-            if ($entry instanceof BenefitEntitlement && $payments->ownsHold($entry)) {
+            if ($entry instanceof BenefitEntitlement && ($this->scheduleId === null || $entry->benefit_schedule_id === $this->scheduleId) && $payments->ownsHold($entry)) {
                 $payments->releaseHold($entry, currentSessionOnly: true);
             }
         }
@@ -201,6 +203,7 @@ class Details extends Component
     private function canClaim(BenefitEntitlement $entry): bool
     {
         return ! $this->readOnly && Gate::allows('manage', BenefitSchedule::class)
+            && ($this->scheduleId === null || $entry->benefit_schedule_id === $this->scheduleId)
             && $entry->schedule?->claimIsPending($entry->status)
             && app(BenefitEligibility::class)->recipientClearedForClaim($entry->schedule, $entry)
             && $entry->amount > 0
@@ -214,13 +217,18 @@ class Details extends Component
         $batch = $record instanceof BenefitEntitlement && $this->scheduleId !== null && $record->benefit_schedule_id !== $this->scheduleId
             ? BenefitSchedule::findOrFail($this->scheduleId)
             : $record?->schedule;
+        $canClaim = $record instanceof BenefitEntitlement && $this->canClaim($record);
 
         return view('livewire.payouts.details', [
             'record' => $record,
             'batch' => $batch,
             'isBenefit' => $record instanceof BenefitEntitlement,
-            'canClaim' => $record instanceof BenefitEntitlement && $this->canClaim($record),
+            'canClaim' => $canClaim,
             'ownsHold' => $record instanceof BenefitEntitlement && app(BenefitPayments::class)->ownsHold($record),
+            'idTypes' => $canClaim && $this->claimFormOpen && $this->form['claimant_type'] === 'REPRESENTATIVE'
+                ? IdType::query()->where('is_active', true)->where('code', '!=', IdType::NO_VALID_ID)
+                    ->orderBy('sort_order')->orderBy('name')->get(['id', 'name'])
+                : collect(),
         ]);
     }
 }

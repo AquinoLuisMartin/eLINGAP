@@ -229,17 +229,36 @@ class BenefitScheduling
         });
     }
 
-    public function cancel(BenefitSchedule $schedule): void
+    public function cancel(BenefitSchedule $schedule, bool $published = false): void
     {
         Gate::authorize('manage', BenefitSchedule::class);
-        DB::transaction(function () use ($schedule): void {
+        DB::transaction(function () use ($schedule, $published): void {
             $schedule = BenefitSchedule::query()->lockForUpdate()->findOrFail($schedule->id);
-            abort_unless($schedule->status === 'DRAFT', 409);
-            $schedule->entitlements()->update(['benefit_schedule_id' => null, 'status' => BenefitStatus::Pending->value, 'reviewed_at' => null, 'reviewed_by' => null]);
-            $schedule->recipients()->update(['outcome' => 'PENDING']);
-            $schedule->forceFill(['status' => 'CANCELLED', 'preparation_token' => null])->save();
+            abort_unless($published ? $schedule->isPublished() : $schedule->status === 'DRAFT', 409);
+            if ($schedule->entitlements()->whereNotNull('release_held_by')->exists()) {
+                throw ValidationException::withMessages(['cancelPayout' => 'Resolve reserved releases before cancelling this payout.']);
+            }
+            if ($published) {
+                $schedule->entitlements()->select(['id', 'status', 'amount'])->withExists([
+                    'payments as confirmed_payment_exists' => fn ($query) => $query->whereNull('reversed_at'),
+                ])->chunkById(200, function ($entries) use ($schedule): void {
+                    $now = now();
+                    BenefitScheduleRecipient::query()->upsert($entries->map(fn ($entry) => [
+                        'benefit_schedule_id' => $schedule->id, 'benefit_entitlement_id' => $entry->id,
+                        'outcome' => $entry->confirmed_payment_exists || $entry->status === BenefitStatus::Claimed
+                            ? BenefitStatus::Claimed->value : BenefitStatus::Unclaimed->value,
+                        'allocated_amount' => $entry->amount, 'created_at' => $now, 'updated_at' => $now,
+                    ])->all(), ['benefit_schedule_id', 'benefit_entitlement_id'], ['outcome', 'allocated_amount', 'updated_at']);
+                });
+            } else {
+                $schedule->recipients()->update(['outcome' => 'PENDING']);
+            }
+            $schedule->entitlements()->whereIn('status', [BenefitStatus::Pending, BenefitStatus::Unpaid, BenefitStatus::Unclaimed])
+                ->whereDoesntHave('payments', fn ($query) => $query->whereNull('reversed_at'))
+                ->update(['benefit_schedule_id' => null, 'status' => BenefitStatus::Pending->value, 'reviewed_at' => null, 'reviewed_by' => null, 'review_note' => null]);
+            $schedule->forceFill(['status' => 'CANCELLED', 'preparation_token' => null, 'preparation_failed_at' => null])->save();
             BenefitAudit::record('benefit.schedule_cancelled', $schedule);
-        });
+        }, 3);
     }
 
     public function close(BenefitSchedule $schedule, bool $confirmed, ?array $reviewedSummary = null): void

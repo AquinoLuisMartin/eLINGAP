@@ -7,12 +7,14 @@ use App\Enums\SeniorCitizenStatus;
 use App\Models\BenefitEntitlement;
 use App\Models\BenefitPayment;
 use App\Models\BenefitSchedule;
+use App\Models\IdType;
 use App\Models\Program;
 use App\Models\SeniorCitizen;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class BenefitPayments
@@ -86,7 +88,9 @@ class BenefitPayments
             'authorization_checked' => ['required_if:claimant_type,REPRESENTATIVE', 'accepted_if:claimant_type,REPRESENTATIVE'],
             'claimant_name' => ['required_if:claimant_type,REPRESENTATIVE', 'nullable', 'string', 'max:350'],
             'claimant_relationship' => ['required_if:claimant_type,REPRESENTATIVE', 'nullable', 'string', 'max:100'],
-            'presented_id_type' => ['required_if:claimant_type,REPRESENTATIVE', 'nullable', 'string', 'max:100'],
+            'presented_id_type' => ['exclude_unless:claimant_type,REPRESENTATIVE', 'bail', 'required', 'string', 'max:100',
+                Rule::exists(IdType::class, 'name')->where('is_active', true)->whereNot('code', IdType::NO_VALID_ID),
+            ],
             'reviewed_recipient' => ['nullable', 'string', 'max:350'],
             'remarks' => ['nullable', 'string', 'max:1000'],
             'actual_claimed_at' => ['nullable', 'date_format:Y-m-d\TH:i', 'before_or_equal:now'],

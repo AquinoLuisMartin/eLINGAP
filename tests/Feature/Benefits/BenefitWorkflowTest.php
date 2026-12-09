@@ -971,7 +971,7 @@ class BenefitWorkflowTest extends TestCase
         $schedule = $this->schedule('december-assistance', ['allow_representative' => false]);
         $this->publishAndStart($schedule);
         $this->claimForm($schedule->entitlements()->sole(), 'REPRESENTATIVE')->set('form.claimant_name', 'Synthetic Representative')
-            ->set('form.claimant_relationship', 'Child')->set('form.presented_id_type', 'Government ID')
+            ->set('form.claimant_relationship', 'Child')->set('form.presented_id_type', 'Philippine Passport')
             ->assertSee('Authorized Person')->call('confirmClaim')->assertHasErrors('form.authorization_checked')
             ->set('form.authorization_checked', true)->call('confirmClaim')->assertSee('Claim recorded successfully.');
         $this->assertDatabaseHas('benefit_payments', ['claimant_type' => 'REPRESENTATIVE', 'authorization_verified' => true]);

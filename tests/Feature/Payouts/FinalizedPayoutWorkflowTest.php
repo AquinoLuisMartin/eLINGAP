@@ -27,6 +27,76 @@ class FinalizedPayoutWorkflowTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_staff_can_cancel_a_scheduled_payout_and_admins_cannot_cancel_it(): void
+    {
+        [$schedule, $entries, $staff] = $this->batch();
+        Livewire::actingAs(User::factory()->admin()->create())->test(SchedulePanel::class, ['scheduleId' => $schedule->id])
+            ->assertDontSee('Cancel Payout')->call('cancelPayout')->assertForbidden();
+        $this->assertSame('Scheduled', $schedule->fresh()->workflowLabel());
+
+        $panel = Livewire::actingAs($staff)->test(SchedulePanel::class, ['scheduleId' => $schedule->id]);
+        $panel->assertSee('Cancel Payout')->call('cancelPayout')->assertRedirect(route('payout-schedules.history'));
+        $this->assertSame('Cancelled', $schedule->fresh()->workflowLabel());
+        $this->assertNull($schedule->fresh()->started_at);
+        $this->assertSame(0, $schedule->entitlements()->count());
+        $this->assertSame('PENDING', $entries->first()->fresh()->status->value);
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'benefit.schedule_cancelled', 'auditable_id' => $schedule->id, 'user_id' => $staff->id,
+        ]);
+        $this->get(route('payout-schedules.processing'))->assertDontSee($schedule->reference_number);
+        $this->get(route('payout-schedules.history'))->assertSee($schedule->reference_number);
+    }
+
+    public function test_cancelling_an_ongoing_payout_preserves_claims_and_releases_the_unpaid_benefits(): void
+    {
+        [$schedule, $entries] = $this->batch();
+        [$claimed, $unpaid] = $entries;
+        $scheduling = app(BenefitScheduling::class);
+        $scheduling->start($schedule);
+        $payment = app(BenefitPayments::class)->claim($claimed, $this->receipt());
+        $staleClaim = Livewire::test(Details::class)->call('open', 'benefit', $unpaid->id, null, false, true)
+            ->set('form.claimant_type', 'SELF')->set('form.receipt_confirmed', true);
+
+        Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])
+            ->assertSee('Finalize Payout')->assertSee('Cancel Payout')
+            ->call('cancelPayout')->assertRedirect(route('payout-schedules.history'));
+        $this->assertSame($schedule->id, $claimed->fresh()->benefit_schedule_id);
+        $this->assertSame('CLAIMED', $claimed->fresh()->status->value);
+        $this->assertNull($payment->fresh()->reversed_at);
+        $this->assertNull($unpaid->fresh()->benefit_schedule_id);
+        Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])
+            ->assertSee('Cancelled')->assertSee('View Claim Details')->assertDontSee('Update Status')
+            ->assertViewHas('summary', fn ($summary) => $summary['claimed'] === 1 && $summary['unclaimed'] === 1 && $summary['distributed'] === 500.0);
+
+        $replacement = $scheduling->create($schedule->program()->firstOrFail(), [
+            'period_key' => $schedule->period_key, 'eligibility_on' => $schedule->eligibility_on->toDateString(),
+            'scheduled_at' => $schedule->scheduled_at, 'location' => 'Synthetic replacement venue', 'amount' => 500,
+        ]);
+        $this->assertSame($unpaid->id, $replacement->entitlements()->sole()->id);
+        $scheduling->publish($replacement);
+        $scheduling->start($replacement);
+        $staleClaim->call('confirmClaim')->assertSee('Claim not saved');
+        $this->assertDatabaseCount('benefit_payments', 1);
+        $this->assertSame('Unclaimed', $schedule->fresh()->listedEntitlements()->findOrFail($unpaid->id)->scheduleStatusLabel());
+    }
+
+    public function test_a_reserved_release_must_be_resolved_before_cancelling_a_payout(): void
+    {
+        [$schedule, $entries] = $this->batch();
+        $schedule->update(['scheduled_at' => now()->subHour(), 'ends_at' => now()->addHour()]);
+        app(BenefitScheduling::class)->start($schedule);
+        $payments = app(BenefitPayments::class);
+        $payments->holdForRelease($entries->first());
+        $panel = Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id]);
+        $panel->call('cancelPayout')->assertHasErrors('cancelPayout')->assertSee('Resolve reserved releases before cancelling this payout.');
+        $this->assertSame('Ongoing', $schedule->fresh()->workflowLabel());
+        $this->assertSame(2, $schedule->entitlements()->count());
+
+        $payments->releaseHold($entries->first());
+        $panel->call('cancelPayout')->assertRedirect(route('payout-schedules.history'));
+        $this->assertSame('Cancelled', $schedule->fresh()->workflowLabel());
+    }
+
     public function test_staff_can_resume_after_the_window_and_finalize_with_unclaimed_benefits(): void
     {
         [$schedule, $entries, $staff] = $this->batch();
@@ -72,6 +142,8 @@ class FinalizedPayoutWorkflowTest extends TestCase
         $this->assertSame('UNCLAIMED', $entries->last()->fresh()->status->value);
         $this->get(route('payout-schedules.history'))->assertSee($schedule->reference_number);
         $this->reject(fn () => app(BenefitPayments::class)->claim($entries->last(), $this->receipt()), 422);
+        Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])
+            ->assertDontSee('Cancel Payout')->call('cancelPayout')->assertStatus(409);
     }
 
     public function test_staff_can_record_a_live_claim_after_starting_a_batch_before_its_scheduled_date(): void
@@ -139,7 +211,7 @@ class FinalizedPayoutWorkflowTest extends TestCase
         $entry = $entries->first();
         $representative = $this->receipt([
             'claimant_type' => 'REPRESENTATIVE', 'claimant_name' => 'Synthetic Representative',
-            'claimant_relationship' => 'Child', 'presented_id_type' => 'Government ID',
+            'claimant_relationship' => 'Child', 'presented_id_type' => 'Philippine Passport',
             'authorization_checked' => true, 'remarks' => 'Synthetic distribution record',
         ]);
 
@@ -156,7 +228,7 @@ class FinalizedPayoutWorkflowTest extends TestCase
         $this->assertTrue($payment->authorization_verified);
         $this->assertNotNull($payment->documentary_verified_at);
         $this->assertNull($payment->actual_claimed_at);
-        $this->assertSame('Government ID', $payment->presented_id_type);
+        $this->assertSame('Philippine Passport', $payment->presented_id_type);
         $this->assertDatabaseHas('audit_logs', ['action' => 'benefit.documentary_verified', 'auditable_id' => $payment->id]);
         $this->assertSame(1, $schedule->distributionSummary()['representative']);
     }

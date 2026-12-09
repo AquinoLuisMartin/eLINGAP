@@ -113,13 +113,16 @@
                     <button type="button" class="primary-button" wire:click="publish" data-confirm-title="Publish payout schedule?" data-confirm="Publish this schedule for its eligible recipients." data-confirm-label="Publish schedule" wire:loading.attr="disabled" @disabled($schedule->preparation_token || $schedule->preparation_failed_at || ! $recipientTotal)>Publish schedule</button>
                     <button type="button" class="secondary-button" wire:click="cancel" data-confirm-title="Cancel this draft?" data-confirm="Included benefits will be available for future schedules." data-confirm-label="Cancel draft" data-confirm-tone="danger" wire:loading.attr="disabled">Cancel draft</button>
                 </div>
-            @elseif ($schedule->isPublished() && ! $schedule->isOngoing())
+            @elseif ($schedule->isPublished() && ! $finalizing)
                 <div class="my-4 flex flex-wrap items-center gap-3">
-                    <a class="secondary-button" href="{{ route('sms.blasts.create', ['benefit_schedule_id' => $schedule->id]) }}">Send payout SMS</a>
-                    <button type="button" class="primary-button" wire:click="start" wire:loading.attr="disabled" data-confirm-title="Start Payout?" data-confirm="Starting this payout allows claims to be recorded." data-confirm-label="Start Payout">Start Payout</button>
+                    @if ($schedule->isOngoing())
+                        <button type="button" class="primary-button" wire:click="reviewFinalization" wire:loading.attr="disabled">Finalize Payout</button>
+                    @else
+                        <a class="secondary-button" href="{{ route('sms.blasts.create', ['benefit_schedule_id' => $schedule->id]) }}">Send payout SMS</a>
+                        <button type="button" class="primary-button" wire:click="start" wire:loading.attr="disabled" data-confirm-title="Start Payout?" data-confirm="Starting this payout allows claims to be recorded." data-confirm-label="Start Payout">Start Payout</button>
+                    @endif
+                    <button type="button" class="danger-button" wire:click="cancelPayout" wire:loading.attr="disabled" data-confirm-title="Cancel this payout?" data-confirm="This ends claim processing for this batch. Recorded payments stay in the batch history. Unpaid benefits become available for a future schedule." data-confirm-label="Cancel Payout" data-confirm-tone="danger">Cancel Payout</button>
                 </div>
-            @elseif ($schedule->isOngoing() && ! $finalizing)
-                <button type="button" class="primary-button my-4" wire:click="reviewFinalization" wire:loading.attr="disabled">Finalize Payout</button>
             @elseif ($schedule->status === 'CLOSED' && $canReschedule)
                 <div class="my-4 flex flex-wrap items-end gap-3">
                     @if ($rescheduleTargets->isNotEmpty())
@@ -129,7 +132,7 @@
                 </div>
             @endif
         @endcan
-        @if ($schedule->isPublished() || $schedule->status === 'CLOSED')
+        @if ($schedule->isPublished() || $schedule->status === 'CLOSED' || ($schedule->status === 'CANCELLED' && $recipientTotal))
             <section class="my-4 rounded-lg border border-[var(--line)] p-4" aria-label="Payout Summary">
                 <h4 class="font-semibold">{{ $finalizing ? 'Review distribution before finalizing' : 'Payout Summary' }}</h4>
                 <dl class="mt-3 grid grid-cols-2 gap-3 text-sm md:grid-cols-3">
@@ -198,10 +201,10 @@
             });
         @endphp
         <x-staff.table id="schedule-recipients" label="Schedule recipients" class="mt-4 scroll-mt-6">
-            <table class="w-full xl:table-fixed max-lg:block max-lg:min-w-0! max-lg:[&_thead]:sr-only max-lg:[&_tbody]:block max-lg:[&_tr]:grid max-lg:[&_tr]:grid-cols-2 [&_td]:wrap-anywhere max-lg:[&_td]:block max-lg:[&_td]:min-w-0 max-lg:[&_td]:before:block max-lg:[&_td]:before:text-xs max-lg:[&_td]:before:font-medium max-lg:[&_td]:before:content-[attr(data-label)]">
+            <table class="w-full xl:table-fixed max-lg:block max-lg:min-w-0! max-lg:[&_thead]:sr-only max-lg:[&_tbody]:block max-lg:[&_tr]:grid max-lg:[&_tr]:grid-cols-2 [&_:is(th,td)]:whitespace-normal! [&_:is(th,td)]:wrap-anywhere max-lg:[&_td]:block max-lg:[&_td]:min-w-0 max-lg:[&_td]:before:block max-lg:[&_td]:before:text-xs max-lg:[&_td]:before:font-medium max-lg:[&_td]:before:content-[attr(data-label)]">
                 <thead>
                     <tr>
-                        <th scope="col" class="xl:w-[7%]">OSCA ID</th>
+                        <th scope="col" class="xl:w-[max(7%,7rem)]">OSCA ID</th>
                         <th scope="col" class="xl:w-[25%]">Senior Citizen Name</th>
                         <th scope="col" class="xl:w-[12%]">Barangay</th>
                         <th scope="col" class="xl:w-[10%]">Benefit Amount</th>
@@ -215,8 +218,8 @@
                 @forelse ($entries as $entry)
                     @php($payment = $entry->payments->firstWhere('reversed_at', null))
                     <tr wire:key="schedule-entry-{{ $entry->id }}">
-                        <td data-label="OSCA ID">{{ $entry->seniorCitizen->osca_id_number }}</td>
-                        <td data-label="Senior citizen"><a href="{{ route('senior-citizens.show', $entry->seniorCitizen) }}" class="text-button">{{ $entry->seniorCitizen->full_name }}</a></td>
+                        <td data-label="OSCA ID"><span class="whitespace-nowrap">{{ $entry->seniorCitizen->osca_id_number }}</span></td>
+                        <td data-label="Senior citizen"><a href="{{ route('senior-citizens.show', $entry->seniorCitizen) }}" class="text-[var(--blue)] hover:underline dark:text-blue-300">{{ $entry->seniorCitizen->full_name }}</a></td>
                         <td data-label="Barangay">{{ $entry->seniorCitizen->barangay->name }}</td>
                         <td data-label="Benefit amount">{{ $entry->payoutAmount() === null ? 'Awaiting funds' : \App\Support\PhilippineCurrency::format($entry->payoutAmount()) }}</td>
                         <td data-label="Claim status">
@@ -238,7 +241,7 @@
                         </td>
                         <td data-label="Action">
                             @if ($recipientActions[$entry->id] === 'claim' && ! $payment)
-                                <button type="button" class="secondary-button" wire:click="$dispatch('view-payout', { source: 'benefit', payoutId: {{ $entry->id }}, scheduleId: {{ $schedule->id }}, claim: true })">Update Status</button>
+                                <button type="button" class="secondary-button h-auto! max-w-full whitespace-normal!" wire:click="$dispatch('view-payout', { source: 'benefit', payoutId: {{ $entry->id }}, scheduleId: {{ $schedule->id }}, claim: true })">Update Status</button>
                             @elseif ($recipientActions[$entry->id] === 'reschedule')
                                 <button type="button" class="text-button" wire:click="reschedule({{ $entry->id }})" wire:loading.attr="disabled">Reschedule</button>
                             @endif

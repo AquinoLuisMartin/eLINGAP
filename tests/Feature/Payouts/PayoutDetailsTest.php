@@ -13,6 +13,7 @@ use App\Models\BenefitEntitlement;
 use App\Models\BenefitPayment;
 use App\Models\BenefitSchedule;
 use App\Models\BenefitScheduleRecipient;
+use App\Models\IdType;
 use App\Models\Program;
 use App\Models\SeniorCitizen;
 use App\Models\User;
@@ -172,8 +173,15 @@ class PayoutDetailsTest extends TestCase
         $modal = $this->claimForm($entry, $type)->assertViewHas('canClaim', true)->assertSee('Confirm Benefit Claim');
         if ($type === 'REPRESENTATIVE') {
             $modal->set('form.claimant_name', 'Synthetic Proxy')->set('form.claimant_relationship', 'Child')
-                ->set('form.presented_id_type', 'Government ID')->set('form.authorization_checked', true);
+                ->set('form.presented_id_type', 'Philippine Passport')->set('form.authorization_checked', true);
         }
+        $document = new \DOMDocument;
+        @$document->loadHTML($modal->html());
+        $xpath = new \DOMXPath($document);
+        $formId = $xpath->query('//form[@*[name()="wire:submit"]="confirmClaim"]')->item(0)?->getAttribute('id');
+        $this->assertNotEmpty($formId);
+        $this->assertSame(1, $xpath->query('//footer//button[@type="submit" and @form="'.$formId.'" and not(@disabled)]')->length);
+
         $this->assertDatabaseEmpty('benefit_payments');
         $modal->call('confirmClaim')->assertSee('Claim recorded successfully.');
         $this->assertDatabaseHas('benefit_payments', ['benefit_entitlement_id' => $entry->id, 'claimant_type' => $type, 'recorded_by' => auth()->id()]);
@@ -235,10 +243,18 @@ class PayoutDetailsTest extends TestCase
         $modal->call('cancelClaim')->assertSet('claimFormOpen', false);
         $this->assertDatabaseEmpty('benefit_payments');
 
-        $this->claimForm($entry, 'REPRESENTATIVE')->set('form.claimant_name', 'Synthetic Proxy')
-            ->set('form.claimant_relationship', 'Child')->set('form.presented_id_type', 'Government ID')
-            ->set('form.authorization_checked', true)->call('confirmClaim')->call('open', 'benefit', $entry->id)
+        IdType::query()->where('code', 'postal_id')->update(['is_active' => false]);
+        $modal = $this->claimForm($entry, 'REPRESENTATIVE')->assertSee('Philippine Passport')
+            ->assertDontSee('No Valid ID Available')->assertDontSee('Postal ID')
+            ->set('form.claimant_name', 'Synthetic Proxy')->set('form.claimant_relationship', 'Child')
+            ->set('form.authorization_checked', true);
+        foreach (['No Valid ID Available', 'Postal ID'] as $invalidId) {
+            $modal->set('form.presented_id_type', $invalidId)->call('confirmClaim')->assertHasErrors('form.presented_id_type');
+        }
+        $this->assertDatabaseEmpty('benefit_payments');
+        $modal->set('form.presented_id_type', 'Philippine Passport')->call('confirmClaim')->call('open', 'benefit', $entry->id)
             ->assertSeeInOrder(['Claim method', 'Authorized Representative'])->assertSeeInOrder(['Authorization verification', 'Verified']);
+        $this->assertSame('Philippine Passport', BenefitPayment::sole()->presented_id_type);
         $this->assertNull($entry->seniorCitizen->fresh()->representative_name);
         $this->assertDatabaseHas('audit_logs', ['action' => 'benefit.documentary_verified', 'auditable_id' => BenefitPayment::sole()->id]);
     }
@@ -384,7 +400,7 @@ class PayoutDetailsTest extends TestCase
         $entry->schedule->update(['allow_representative' => true]);
         $entry->seniorCitizen->update(['representative_name' => 'Registered Representative']);
         $this->claimForm($entry, 'REPRESENTATIVE')->set('form.claimant_name', 'Actual Representative')
-            ->set('form.claimant_relationship', 'Child')->set('form.presented_id_type', 'Government ID')
+            ->set('form.claimant_relationship', 'Child')->set('form.presented_id_type', 'Philippine Passport')
             ->set('form.authorization_checked', true)->call('confirmClaim')->assertSee('Claim recorded successfully.');
         $this->assertDatabaseHas('benefit_payments', ['benefit_entitlement_id' => $entry->id, 'claimant_name' => 'Actual Representative']);
         $this->assertSame('Registered Representative', $entry->seniorCitizen->fresh()->representative_name);

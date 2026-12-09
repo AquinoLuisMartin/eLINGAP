@@ -116,13 +116,15 @@ class BenefitSchedule extends Model
 
     public function listedEntitlements(): Builder
     {
+        $historical = in_array($this->status, ['CLOSED', 'CANCELLED'], true);
+
         return BenefitEntitlement::query()->select(['id', 'benefit_schedule_id', 'senior_citizen_id', 'period_key', 'amount', 'status'])
             ->where(fn ($query) => $query->where('benefit_schedule_id', $this->id)
-                ->when($this->status === 'CLOSED', fn ($query) => $query->orWhereIn('id', $this->recipients()->whereIn('outcome', ['CLAIMED', 'UNCLAIMED', 'REVERSED'])->select('benefit_entitlement_id'))))
+                ->when($historical, fn ($query) => $query->orWhereIn('id', $this->recipients()->whereIn('outcome', ['CLAIMED', 'UNCLAIMED', 'REVERSED'])->select('benefit_entitlement_id'))))
             ->when(in_array($this->status, ['DRAFT', 'APPROVED'], true), fn ($query) => $query->where(fn ($query) => $query
                 ->whereHas('seniorCitizen', fn ($senior) => $senior->withoutDeathDeclaration())
                 ->orWhereHas('payments', fn ($payments) => $payments->where('benefit_schedule_id', $this->id)->whereNull('reversed_at'))))
-            ->when($this->status === 'CLOSED', fn ($query) => $query->addSelect([
+            ->when($historical, fn ($query) => $query->addSelect([
                 'historical_outcome' => $this->recipientSnapshot('outcome'),
                 'historical_amount' => $this->recipientSnapshot('allocated_amount'),
             ])->whereNotIn('id', $this->recipients()->where('outcome', 'EXCLUDED')->select('benefit_entitlement_id')))
@@ -132,8 +134,9 @@ class BenefitSchedule extends Model
 
     public function distributionSummary(): array
     {
+        $amount = in_array($this->status, ['CLOSED', 'CANCELLED'], true) ? 'coalesce(historical_amount, amount)' : 'amount';
         $roster = DB::query()->fromSub($this->listedEntitlements()->reorder()->toBase(), 'roster')
-            ->selectRaw('count(*) as beneficiaries, coalesce(sum('.($this->status === 'CLOSED' ? 'coalesce(historical_amount, amount)' : 'amount').'), 0) as allocated')->first();
+            ->selectRaw("count(*) as beneficiaries, coalesce(sum($amount), 0) as allocated")->first();
         $payments = $this->payments()->whereNull('reversed_at')
             ->selectRaw("count(*) as claimed, count(*) filter (where claimant_type = 'SELF') as personal, coalesce(sum(amount), 0) as distributed")->first();
         $total = (int) $roster->beneficiaries;
