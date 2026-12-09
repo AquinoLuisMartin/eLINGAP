@@ -208,6 +208,42 @@ class BenefitScheduling
         }, 3);
     }
 
+    public function rescheduleOngoing(BenefitSchedule $schedule, array $data): void
+    {
+        Gate::authorize('manage', BenefitSchedule::class);
+        $data = validator($data, [
+            'date' => ['required', 'date_format:Y-m-d'],
+            'start_time' => ['required', 'date_format:H:i'],
+            'end_time' => ['required', 'date_format:H:i', 'after:start_time'],
+            'location' => ['required', 'string', 'max:250'],
+        ], ['end_time.after' => 'Choose an end time after the start time.'])->validate();
+        $start = Carbon::parse($data['date'].' '.$data['start_time']);
+        $end = Carbon::parse($data['date'].' '.$data['end_time']);
+
+        DB::transaction(function () use ($schedule, $data, $start, $end): void {
+            $schedule = BenefitSchedule::query()->lockForUpdate()->findOrFail($schedule->id);
+            abort_unless($schedule->isOngoing(), 409, 'Only ongoing payouts can be rescheduled here.');
+            if ($schedule->entitlements()->whereNotNull('release_held_by')->exists()) {
+                throw ValidationException::withMessages(['reschedule' => 'Resolve reserved releases before rescheduling this payout.']);
+            }
+            $rules = $this->eligibility->rulesFor($schedule->program, $schedule->rule_snapshot);
+            if ($start->lte(now()) || $start->lt($schedule->eligibility_on)
+                || (isset($rules['payout_month']) && $start->month !== (int) $rules['payout_month'])) {
+                throw ValidationException::withMessages(['date' => 'Choose a future time on an eligible payout date for this program.']);
+            }
+
+            $previous = $schedule->only(['scheduled_at', 'ends_at', 'location', 'started_at', 'started_by']);
+            $schedule->forceFill([
+                'scheduled_at' => $start, 'ends_at' => $end, 'location' => mb_strtoupper($data['location']),
+                'started_at' => null, 'started_by' => null,
+                'rule_snapshot' => [...($schedule->rule_snapshot ?? []), 'original_payout_on' => $schedule->firstPayoutDay()->toDateString()],
+            ])->save();
+            BenefitAudit::record('benefit.schedule_rescheduled', $schedule, [
+                'previous' => $previous, 'current' => $schedule->only(['scheduled_at', 'ends_at', 'location']),
+            ]);
+        }, 3);
+    }
+
     public function fund(BenefitSchedule $schedule, ?string $amount): void
     {
         Gate::authorize('manage', BenefitSchedule::class);

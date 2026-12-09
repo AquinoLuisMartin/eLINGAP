@@ -167,8 +167,7 @@ class BenefitPayments
         abort_unless($this->eligibility->barangayIsIncluded($senior, $schedule), 422, 'The senior is outside the selected barangays.');
         abort_unless($entitlement->amount > 0, 422, 'A positive payout amount is required.');
         $rules = $this->eligibility->rulesFor($schedule->program, $entitlement->rule_snapshot);
-        $firstPayoutDay = min($schedule->started_at, $schedule->scheduled_at)->copy()->startOfDay();
-        abort_if(($eligibilityDate ?? now())->lt($firstPayoutDay), 422, 'The actual claim date cannot precede the payout date.');
+        abort_if(($eligibilityDate ?? now())->lt($schedule->firstPayoutDay()), 422, 'The actual claim date cannot precede the payout date.');
         $on = ($eligibilityDate ?? (isset($rules['claim_window_months']) ? now() : $entitlement->eligibility_on))->copy()->startOfDay();
         $historical = $recorded && $eligibilityDate && $on->lt(today());
         $program = $schedule->program;

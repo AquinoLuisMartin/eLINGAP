@@ -27,6 +27,49 @@ class FinalizedPayoutWorkflowTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_rescheduling_an_ongoing_payout_pauses_claims_and_preserves_the_roster_and_payments(): void
+    {
+        [$schedule, $entries, $staff] = $this->batch();
+        [$claimed, $unpaid] = $entries;
+        $scheduling = app(BenefitScheduling::class);
+        $scheduling->start($schedule);
+        $payments = app(BenefitPayments::class);
+        $payment = $payments->claim($claimed, $this->receipt());
+        $date = today()->addDay();
+
+        Livewire::actingAs(User::factory()->admin()->create())->test(SchedulePanel::class, ['scheduleId' => $schedule->id])
+            ->assertDontSee('Reschedule Payout')->call('saveReschedule')->assertForbidden();
+
+        $panel = Livewire::actingAs($staff)->test(SchedulePanel::class, ['scheduleId' => $schedule->id]);
+        $panel->assertSee('Reschedule Payout')->call('reviewReschedule')
+            ->set('reschedule.date', $date->toDateString())->set('reschedule.start_time', '13:00')
+            ->set('reschedule.end_time', '12:00')->set('reschedule.location', 'replacement venue')
+            ->call('saveReschedule')->assertHasErrors('end_time');
+        $this->assertSame('Ongoing', $schedule->fresh()->workflowLabel());
+
+        $panel->set('reschedule.end_time', '16:00');
+        $payments->holdForRelease($unpaid);
+        $panel->call('saveReschedule')->assertHasErrors('reschedule');
+        $payments->releaseHold($unpaid);
+
+        $panel->call('saveReschedule')
+            ->assertHasNoErrors()->assertSee('REPLACEMENT VENUE')->assertSee('Start Payout');
+        $updated = $schedule->fresh();
+        $this->assertSame('Scheduled', $updated->workflowLabel());
+        $this->assertSame($date->copy()->setHour(13)->toDateTimeString(), $updated->scheduled_at->toDateTimeString());
+        $this->assertSame($date->copy()->setHour(16)->toDateTimeString(), $updated->ends_at->toDateTimeString());
+        $this->assertSame($entries->modelKeys(), $updated->entitlements()->orderBy('id')->pluck('id')->all());
+        $this->assertSame('CLAIMED', $claimed->fresh()->status->value);
+        $this->assertNull($payment->fresh()->reversed_at);
+        $this->assertDatabaseHas('audit_logs', ['action' => 'benefit.schedule_rescheduled', 'auditable_id' => $schedule->id, 'user_id' => $staff->id]);
+        $this->reject(fn () => $payments->claim($unpaid, $this->receipt()), 422);
+
+        $this->travelTo($date->copy()->setHour(13));
+        $scheduling->start($updated);
+        $payments->claim($unpaid, $this->receipt(['actual_claimed_at' => $payment->paid_at->format('Y-m-d\TH:i')]));
+        $this->assertSame('CLAIMED', $unpaid->fresh()->status->value);
+    }
+
     public function test_staff_can_cancel_a_scheduled_payout_and_admins_cannot_cancel_it(): void
     {
         [$schedule, $entries, $staff] = $this->batch();

@@ -40,6 +40,11 @@ class SchedulePanel extends Component
     #[Locked]
     public bool $editing = false;
 
+    public array $reschedule = [];
+
+    #[Locked]
+    public bool $rescheduling = false;
+
     #[Locked]
     public bool $finalizing = false;
 
@@ -116,6 +121,36 @@ class SchedulePanel extends Component
         $this->reset('editing', 'preview', 'smsApproved');
         $this->message = app(BenefitSms::class)->template($this->schedule());
         $this->notice = 'Payout schedule updated.';
+    }
+
+    public function reviewReschedule(): void
+    {
+        Gate::authorize('manage', BenefitSchedule::class);
+        $schedule = $this->schedule();
+        abort_unless($schedule->isOngoing(), 409);
+        $this->resetValidation();
+        $this->reschedule = [
+            'date' => $schedule->scheduled_at->toDateString(),
+            'start_time' => $schedule->scheduled_at->format('H:i'),
+            'end_time' => $schedule->ends_at?->format('H:i'),
+            'location' => $schedule->location,
+        ];
+        $this->rescheduling = true;
+    }
+
+    public function cancelReschedule(): void
+    {
+        $this->reset('rescheduling', 'reschedule');
+        $this->resetValidation();
+    }
+
+    public function saveReschedule(BenefitScheduling $service): void
+    {
+        $service->rescheduleOngoing($this->schedule(), $this->reschedule);
+        $this->cancelReschedule();
+        $this->reset('preview', 'smsApproved');
+        $this->message = app(BenefitSms::class)->template($this->schedule());
+        $this->notice = 'Payout rescheduled. Select Start Payout when you are ready to resume claims.';
     }
 
     public function publish(BenefitScheduling $service): void

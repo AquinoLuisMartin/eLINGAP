@@ -43,6 +43,14 @@ class BenefitSchedule extends Model
             && $time->lte($this->ends_at ?? $this->scheduled_at->copy()->endOfDay());
     }
 
+    public function firstPayoutDay(): Carbon
+    {
+        $firstDay = min($this->started_at ?? $this->scheduled_at, $this->scheduled_at)->copy()->startOfDay();
+        $original = $this->rule_snapshot['original_payout_on'] ?? null;
+
+        return $original ? $firstDay->min(Carbon::parse($original)) : $firstDay;
+    }
+
     public function canEdit(): bool
     {
         return ($this->status === 'DRAFT' || $this->isPublished()) && ! $this->isOngoing();
