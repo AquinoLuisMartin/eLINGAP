@@ -1,23 +1,47 @@
 <x-benefit-panel>
-    <div class="flex flex-wrap justify-between gap-4">
-        <div>
-            <p class="section-kicker">{{ $schedule->reference_number }} / {{ $schedule->workflowLabel() }}</p>
-            <h3 class="mt-2 text-xl font-semibold">{{ $schedule->program->name }}</h3>
+    <header class="grid gap-5 border-b border-[var(--line)] pb-5 lg:grid-cols-[minmax(0,1fr)_auto]">
+        <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <p class="section-kicker wrap-anywhere">{{ $schedule->reference_number }}</p>
+                <x-badge :status="$schedule->workflowLabel()" />
+            </div>
+            <h3 class="mt-2 text-xl font-semibold sm:text-2xl">{{ $schedule->program->name }}</h3>
             @if ($schedule->batch_name)<p class="font-medium">{{ $schedule->batch_name }}</p>@endif
-            <p class="mt-1 text-sm text-slate-500">{{ $schedule->payoutWindow() }} / {{ $schedule->location }}</p>
-            @if ($schedule->remarks)<p class="mt-1 text-sm">{{ $schedule->remarks }}</p>@endif
+            <dl class="mt-4 grid gap-x-6 gap-y-3 text-sm sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+                <div>
+                    <dt class="text-[var(--muted)]">Payout window</dt>
+                    <dd class="mt-1 font-medium">{{ $schedule->payoutWindow() }}</dd>
+                </div>
+                <div>
+                    <dt class="text-[var(--muted)]">Venue</dt>
+                    <dd class="mt-1 font-medium wrap-break-word">{{ $schedule->location }}</dd>
+                </div>
+                @unless ($smsOnly)
+                    <div class="sm:col-span-2">
+                        <dt class="text-[var(--muted)]">Barangays in this batch</dt>
+                        <dd class="mt-1 font-medium">{{ ! $schedule->barangay_ids ? 'All barangays' : ($batchBarangays ?: 'Saved barangays unavailable') }}</dd>
+                    </div>
+                @endunless
+            </dl>
+            @if ($schedule->remarks)<p class="mt-3 text-sm text-[var(--muted)]">{{ $schedule->remarks }}</p>@endif
         </div>
-        <div class="text-right text-sm">
-            <p>{{ number_format($recipientTotal) }} recipients</p>
+        <dl class="flex flex-wrap gap-x-6 gap-y-3 self-start rounded-lg border border-[var(--line)] bg-[var(--paper)] px-4 py-3 text-sm">
+            <div>
+                <dt class="text-[var(--muted)]">Recipients</dt>
+                <dd class="mt-1 text-lg font-semibold tabular-nums">{{ number_format($recipientTotal) }}</dd>
+            </div>
             @if ($schedule->status === 'DRAFT')
-                <p>Required: PHP {{ number_format((float) $requiredFunds, 2) }}</p>
+                <div>
+                    <dt class="text-[var(--muted)]">Required funds</dt>
+                    <dd class="mt-1 text-lg font-semibold tabular-nums">{{ \App\Support\PhilippineCurrency::format($requiredFunds) }}</dd>
+                </div>
             @endif
-        </div>
-    </div>
+        </dl>
+    </header>
     @if (($schedule->rule_snapshot['government_level'] ?? $schedule->program->government_level) !== 'LGU')
         <p class="my-3 rounded bg-blue-50 p-3 text-sm text-blue-800 dark:bg-blue-950 dark:text-blue-200">Confirm receipt from the provincial or national program.</p>
     @endif
-    @if ($notice)<x-feedback>{{ $notice }}</x-feedback>@endif
+    @if ($notice)<x-feedback class="mt-4">{{ $notice }}</x-feedback>@endif
     <x-benefit-errors />
 
     @if ($smsOnly)
@@ -94,8 +118,8 @@
                 <div class="my-3"><button type="button" class="secondary-button" wire:click="editSchedule" wire:loading.attr="disabled">Edit Schedule</button></div>
                 @if ($editing)
                     <form wire:submit="saveSchedule" class="my-4 grid gap-3 sm:grid-cols-2">
-                        <label class="field-label">Batch name<input wire:model="edit.batch_name" maxlength="100" required></label>
-                        <label class="field-label">Payout venue<input wire:model="edit.location" maxlength="250" required></label>
+                        <label class="field-label">Batch name<input wire:model="edit.batch_name" data-uppercase class="uppercase" maxlength="100" required></label>
+                        <label class="field-label">Payout venue<input wire:model="edit.location" data-uppercase class="uppercase" maxlength="250" required></label>
                         <label class="field-label">Payout date and start time<input type="datetime-local" wire:model="edit.scheduled_at" required></label>
                         <label class="field-label">Payout date and end time<input type="datetime-local" wire:model="edit.ends_at" required></label>
                         <label class="field-label sm:col-span-2">Remarks (optional)<textarea wire:model="edit.remarks" maxlength="1500" rows="2"></textarea></label>
@@ -158,18 +182,21 @@
             </dl>
         @endif
         <p wire:loading class="my-3 text-sm" role="status">Updating schedule...</p>
-        @if ($recipientTotal)
-            <div class="mt-4 flex flex-wrap items-center gap-2">
-                <a class="secondary-button gap-2" href="{{ route('payout-schedules.recipients.export', [$schedule, 'pdf']) }}"><x-admin.icon name="file-text" size="16" /> Print Beneficiary List</a>
-                <a class="secondary-button gap-2" href="{{ route('payout-schedules.recipients.export', [$schedule, 'xlsx']) }}"><x-admin.icon name="download" size="16" /> Export XLSX</a>
-            </div>
-        @endif
+        <div class="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-4">
+            <h4 class="text-base font-semibold">Beneficiary list</h4>
+            @if ($recipientTotal)
+                <div class="flex flex-wrap items-center gap-2">
+                    <a class="secondary-button gap-2" href="{{ route('payout-schedules.recipients.export', [$schedule, 'pdf']) }}"><x-admin.icon name="file-text" size="16" /> Print Beneficiary List</a>
+                    <a class="secondary-button gap-2" href="{{ route('payout-schedules.recipients.export', [$schedule, 'xlsx']) }}"><x-admin.icon name="download" size="16" /> Export XLSX</a>
+                </div>
+            @endif
+        </div>
         <div class="mt-4 grid gap-3 sm:grid-cols-3">
             <label class="field-label">Search name or OSCA ID<input type="search" wire:model.live.debounce.300ms="search" maxlength="100"></label>
             <div class="field-label">
-                <label data-select-label>Barangay</label>
-                <x-select label="Barangay" wire:model.live="barangay" searchable>
-                    <option value="">All barangays</option>
+                <label data-select-label>Filter roster by barangay</label>
+                <x-select label="Filter roster by barangay" wire:model.live="barangay" searchable>
+                    <option value="">All in this roster</option>
                     @foreach ($barangays as $option)
                         <option wire:key="schedule-barangay-{{ $option->id }}" value="{{ $option->id }}">{{ $option->name }}</option>
                     @endforeach

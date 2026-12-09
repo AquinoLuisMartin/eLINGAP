@@ -30,13 +30,15 @@ class PayoutTimeRangeTest extends TestCase
             ->call('createSchedule')->assertHasNoErrors();
 
         $schedule = BenefitSchedule::sole();
+        $this->assertSame('SYNTHETIC BATCH', $schedule->batch_name);
+        $this->assertSame('SYNTHETIC VENUE', $schedule->location);
         $this->assertSame('2026-12-10 09:00', $schedule->scheduled_at->format('Y-m-d H:i'));
         $this->assertSame('2026-12-10 15:30', $schedule->ends_at->format('Y-m-d H:i'));
         $this->assertStringContainsString('Payout: Dec 10, 2026 9:00 AM - 3:30 PM (Philippine time)', app(BenefitSms::class)->template($schedule));
         $this->get(route('payout-schedules.index'))->assertOk()->assertSee('9:00 AM - 3:30 PM');
-        $this->get(route('sms.blasts.create'))->assertOk()->assertSee('Scheduled payout')->assertSee('Synthetic venue')->assertSee('9:00 AM - 3:30 PM');
+        $this->get(route('sms.blasts.create'))->assertOk()->assertSee('Scheduled payout')->assertSee('SYNTHETIC VENUE')->assertSee('9:00 AM - 3:30 PM');
         $this->get(route('sms.blasts.create', ['benefit_schedule_id' => $schedule->id]))->assertOk()
-            ->assertSee('Payout SMS announcement')->assertSee('Location: Synthetic venue')
+            ->assertSee('Payout SMS announcement')->assertSee('Location: SYNTHETIC VENUE')
             ->assertSee('Payout: Dec 10, 2026 9:00 AM - 3:30 PM (Philippine time)')
             ->assertSee('Publish the payout schedule before sending SMS.')->assertDontSee('Compose message');
         $this->assertDatabaseCount('sms_messages', 0);

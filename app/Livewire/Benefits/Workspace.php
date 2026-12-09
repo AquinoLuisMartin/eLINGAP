@@ -107,6 +107,12 @@ class Workspace extends Component
     public function createSchedule(BenefitScheduling $service): void
     {
         Gate::authorize('manage', BenefitSchedule::class);
+        foreach (['location', 'batch_name'] as $field) {
+            if (is_string($this->form[$field] ?? null)) {
+                $this->form[$field] = mb_strtoupper($this->form[$field]);
+            }
+        }
+
         $data = $this->validate([
             'form.program_id' => $this->form['program_id'] === 'other' ? ['required', 'in:other'] : ['required', 'integer', $this->availableProgramRule()],
             'form.period_key' => ['required', 'string', 'max:40'],

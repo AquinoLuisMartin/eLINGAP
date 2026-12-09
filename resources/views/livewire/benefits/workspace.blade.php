@@ -41,8 +41,8 @@
                         <p x-show="time && endTime && !rangeError" class="field-helper basis-full" aria-live="polite" x-text="time && endTime && !rangeError ? 'Payout: ' + hour + ':' + minute + ' ' + period + ' to ' + endHour + ':' + endMinute + ' ' + endPeriod + ' (Philippine time).' : ''"></p>
                     </div>
                     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <label class="field-label"><span data-field-label>Payout location</span><input wire:model="form.location" required maxlength="250" placeholder="Enter payout venue"></label>
-                        <label class="field-label"><span data-field-label>Batch name</span><input wire:model="form.batch_name" maxlength="100" placeholder="Batch 1" required></label>
+                        <label class="field-label"><span data-field-label>Payout location</span><input wire:model="form.location" data-uppercase class="uppercase placeholder:normal-case" required maxlength="250" placeholder="Enter payout venue"></label>
+                        <label class="field-label"><span data-field-label>Batch name</span><input wire:model="form.batch_name" data-uppercase class="uppercase" maxlength="100" placeholder="BATCH 1" required></label>
                         <label class="field-label"><span data-field-label>Remarks (optional)</span><textarea wire:model="form.remarks" maxlength="1500" rows="2"></textarea></label>
                         @if (filled($form['program_id']) && $selectedCadence !== 'MILESTONE')
                             <label class="field-label"><span data-field-label>Benefit period</span><input wire:model.live.debounce.350ms="form.period_key" required maxlength="40"></label>

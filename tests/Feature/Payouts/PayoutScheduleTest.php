@@ -268,7 +268,23 @@ class PayoutScheduleTest extends TestCase
         $this->get(route('payout-schedules.create', ['program_id' => $program->id, 'schedule_id' => $schedule->id]))
             ->assertSeeLivewire(SchedulePanel::class)
             ->assertSee($schedule->reference_number)
+            ->assertSeeTextInOrder(['Barangays in this batch', 'All barangays'])
             ->assertSee('Preparing recipients...');
+    }
+
+    public function test_empty_draft_displays_saved_batch_barangays_above_the_roster_filter(): void
+    {
+        $this->actingAs(User::factory()->create());
+        $this->seed(BenefitProgramSeeder::class);
+        $program = Program::where('benefit_code', 'december-assistance-100')->sole();
+        $schedule = $this->schedule($program);
+        $east = Barangay::create(['name' => 'Synthetic East', 'code' => 'SYN-E']);
+        $west = Barangay::create(['name' => 'Synthetic West', 'code' => 'SYN-W']);
+        $schedule->update(['barangay_ids' => [$west->id, $east->id]]);
+
+        $this->get(route('payout-schedules.manage', $schedule))
+            ->assertSeeTextInOrder(['Barangays in this batch', 'Synthetic East, Synthetic West', 'Filter roster by barangay'])
+            ->assertSeeText('No eligible seniors were available');
     }
 
     public function test_admin_can_review_schedules_but_cannot_open_staff_program_creation(): void

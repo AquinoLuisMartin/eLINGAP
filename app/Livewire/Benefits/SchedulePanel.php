@@ -106,6 +106,12 @@ class SchedulePanel extends Component
 
     public function saveSchedule(BenefitScheduling $service): void
     {
+        foreach (['location', 'batch_name'] as $field) {
+            if (is_string($this->edit[$field] ?? null)) {
+                $this->edit[$field] = mb_strtoupper($this->edit[$field]);
+            }
+        }
+
         $service->edit($this->schedule(), $this->edit);
         $this->reset('editing', 'preview', 'smsApproved');
         $this->message = app(BenefitSms::class)->template($this->schedule());
@@ -232,6 +238,7 @@ class SchedulePanel extends Component
             ->paginate(15, pageName: 'recipientsPage');
         $summary = $schedule->distributionSummary();
         $schedule->load(['creator', 'starter', 'closer']);
+        $barangays = $this->smsOnly ? collect() : Barangay::query()->orderBy('name')->get(['id', 'name']);
 
         return view('livewire.benefits.schedule-panel', [
             'schedule' => $schedule,
@@ -241,7 +248,8 @@ class SchedulePanel extends Component
             'summary' => $summary,
             'canEdit' => $canEdit,
             'canReschedule' => $canReschedule,
-            'barangays' => $this->smsOnly ? collect() : Barangay::query()->orderBy('name')->get(['id', 'name']),
+            'barangays' => $barangays,
+            'batchBarangays' => $barangays->whereIn('id', $schedule->barangay_ids ?? [])->implode('name', ', '),
             'rescheduleTargets' => $canReschedule
                 ? BenefitSchedule::query()->where('program_id', $schedule->program_id)->where('status', 'DRAFT')->whereNull('preparation_token')
                     ->whereNull('preparation_failed_at')->orderBy('scheduled_at')->get(['id', 'reference_number', 'scheduled_at', 'ends_at'])

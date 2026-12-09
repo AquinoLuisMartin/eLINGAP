@@ -267,8 +267,10 @@ class FinalizedPayoutWorkflowTest extends TestCase
         $panel
             ->set('search', 'SYN-0002')->assertViewHas('entries', fn ($rows) => $rows->total() === 1)
             ->assertViewHas('recipientTotal', 2)->set('search', '');
-        $panel->call('editSchedule')->set('edit.batch_name', 'Updated batch')->set('edit.remarks', 'Synthetic remarks')
-            ->call('saveSchedule')->assertHasNoErrors()->assertSee('Updated batch');
+        $panel->call('editSchedule')->set('edit.batch_name', 'Updated batch')->set('edit.location', 'Updated venue')->set('edit.remarks', 'Synthetic remarks')
+            ->call('saveSchedule')->assertHasNoErrors()->assertSee('UPDATED BATCH');
+        $this->assertSame('UPDATED BATCH', $schedule->fresh()->batch_name);
+        $this->assertSame('UPDATED VENUE', $schedule->fresh()->location);
         $panel->call('start')->assertDontSee('Edit Schedule')->assertSee('Update Status');
         $panel->call('editSchedule')->assertStatus(409);
     }
