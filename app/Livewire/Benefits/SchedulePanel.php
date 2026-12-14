@@ -221,6 +221,7 @@ class SchedulePanel extends Component
     }
 
     #[On('payout-claimed')]
+    #[On('payout-marked-unclaimed')]
     public function refreshClaims(): void
     {
         $this->reset('preview', 'smsApproved');

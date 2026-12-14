@@ -147,6 +147,30 @@ class Details extends Component
         $this->message = '';
     }
 
+    public function markUnclaimed(BenefitPayments $payments): void
+    {
+        Gate::authorize('manage', BenefitSchedule::class);
+        $entry = $this->record();
+        if (! $entry instanceof BenefitEntitlement || ! $this->claimFormOpen || ! $this->canClaim($entry)) {
+            $this->showError('Open the claim form for an ongoing payout before marking it unclaimed.');
+
+            return;
+        }
+
+        try {
+            $payments->markUnclaimed($entry);
+            $this->close();
+            $this->succeeded = true;
+            $this->message = 'Payout marked as unclaimed.';
+            $this->dispatch('payout-marked-unclaimed');
+        } catch (HttpExceptionInterface $exception) {
+            $this->showError($exception->getMessage() ?: 'This payout can no longer be marked unclaimed.');
+        } catch (Throwable $exception) {
+            report($exception);
+            $this->showError('The payout status could not be saved. Please try again.');
+        }
+    }
+
     public function confirmClaim(BenefitPayments $payments): void
     {
         Gate::authorize('manage', BenefitSchedule::class);

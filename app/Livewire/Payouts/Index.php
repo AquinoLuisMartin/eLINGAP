@@ -55,6 +55,7 @@ class Index extends Component
     }
 
     #[On('payout-claimed')]
+    #[On('payout-marked-unclaimed')]
     public function refreshPayouts(): void {}
 
     protected function rules(): array

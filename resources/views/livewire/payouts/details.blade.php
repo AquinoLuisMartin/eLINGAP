@@ -192,6 +192,11 @@
                         </div>
                         <div class="ml-auto flex flex-wrap justify-end gap-2">
                             <button type="button" class="secondary-button" wire:click="cancelClaim" wire:loading.attr="disabled" @if ($ownsHold) data-confirm="Cancel and release this claim for another staff member? Continue only if the benefit has not been handed over." @endif>Cancel</button>
+                            @if (in_array($record->status->value, ['PENDING', 'UNPAID'], true))
+                                <button type="button" class="secondary-button" wire:click="markUnclaimed" wire:loading.attr="disabled"
+                                    data-confirm-title="Mark this payout as unclaimed?" data-confirm="Continue only if the benefit has not been handed over. A claim can still be recorded later while the payout is ongoing." data-confirm-label="Mark as Unclaimed"
+                                    @disabled($record->release_held_by && ! $ownsHold)>Mark as Unclaimed</button>
+                            @endif
                             <button type="submit" form="payout-claim-form-{{ $payoutId }}" class="primary-button" wire:loading.attr="disabled" @disabled(! $ready)>Confirm Claim</button>
                         </div>
                     </footer>

@@ -4,6 +4,7 @@ namespace Tests\Feature\Payouts;
 
 use App\Livewire\Benefits\SchedulePanel;
 use App\Livewire\Payouts\Details;
+use App\Livewire\Payouts\Index;
 use App\Models\Barangay;
 use App\Models\BenefitPayment;
 use App\Models\BenefitSchedule;
@@ -20,6 +21,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Tests\TestCase;
 
@@ -205,6 +207,88 @@ class FinalizedPayoutWorkflowTest extends TestCase
         $payment = BenefitPayment::sole();
         $this->assertTrue($payment->actual_claimed_at->equalTo(now()));
         $this->assertTrue($payment->actual_claimed_at->lt($schedule->scheduled_at));
+    }
+
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function test_marking_a_pending_benefit_unclaimed_updates_the_filter_and_releases_the_reservation(bool $withinWindow): void
+    {
+        [$schedule, $entries] = $this->batch();
+        [$entry, $other] = $entries;
+        $schedule->entitlements()->update(['status' => 'UNPAID']);
+        $schedule->recipients()->update(['outcome' => 'PENDING']);
+        if ($withinWindow) {
+            $schedule->update(['ends_at' => now()->addHour()]);
+        }
+        app(BenefitScheduling::class)->start($schedule);
+        $panel = Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])->set('claimStatus', 'PENDING');
+        $dialog = Livewire::test(Details::class)->call('open', 'benefit', $entry->id, $schedule->id, false, true)
+            ->assertSee('Mark as Unclaimed');
+        $this->assertSame($withinWindow ? auth()->id() : null, $entry->fresh()->release_held_by);
+
+        $dialog->call('markUnclaimed')->assertSet('payoutId', null)->assertSee('Payout marked as unclaimed.')
+            ->assertDispatched('payout-marked-unclaimed');
+
+        $this->assertDatabaseHas('benefit_entitlements', ['id' => $entry->id, 'status' => 'UNCLAIMED',
+            'release_held_by' => null, 'release_session' => null, 'claimed_at' => null]);
+        $this->assertDatabaseHas('benefit_schedule_recipients', [
+            'benefit_schedule_id' => $schedule->id, 'benefit_entitlement_id' => $entry->id, 'outcome' => 'UNCLAIMED',
+        ]);
+        $this->assertDatabaseHas('audit_logs', ['auditable_id' => $entry->id, 'action' => 'benefit.marked_unclaimed']);
+        $this->assertDatabaseEmpty('benefit_payments');
+        $panel->dispatch('payout-marked-unclaimed')->assertViewHas('entries', fn ($rows) => $rows->modelKeys() === [$other->id])
+            ->set('claimStatus', 'UNCLAIMED')->assertViewHas('entries', fn ($rows) => $rows->modelKeys() === [$entry->id])
+            ->assertSee('Update Status');
+        Livewire::test(Index::class)->set('status', 'UNCLAIMED')
+            ->assertViewHas('payouts', fn ($rows) => $rows->modelKeys() === [$entry->id]);
+
+        $dialog->call('open', 'benefit', $entry->id, $schedule->id, false, true)->assertDontSee('Mark as Unclaimed')
+            ->set('form.claimant_type', 'SELF')->set('form.receipt_confirmed', true)->call('confirmClaim')
+            ->assertDispatched('payout-claimed');
+        $this->assertSame('CLAIMED', $entry->fresh()->status->value);
+    }
+
+    public function test_unclaimed_cannot_overwrite_another_release_reservation_or_a_confirmed_claim(): void
+    {
+        [$schedule, $entries, $staff] = $this->batch();
+        $entry = $entries->first();
+        $entry->update(['status' => 'PENDING']);
+        $schedule->update(['ends_at' => now()->addHour()]);
+        app(BenefitScheduling::class)->start($schedule);
+        $service = app(BenefitPayments::class);
+        $service->holdForRelease($entry);
+
+        $this->actingAs(User::factory()->create());
+        $dialog = Livewire::test(Details::class)->call('open', 'benefit', $entry->id, $schedule->id, false, true);
+        $dialog->call('markUnclaimed')->assertSee('Another session has reserved this entitlement for release.')
+            ->assertNotDispatched('payout-marked-unclaimed');
+        $this->assertSame($staff->id, $entry->fresh()->release_held_by);
+        $this->assertSame('PENDING', $entry->fresh()->status->value);
+
+        $this->actingAs($staff);
+        $service->claim($entry, $this->receipt(['mode' => 'live']));
+        $this->reject(fn () => $service->markUnclaimed($entry), 409);
+        $this->assertSame('CLAIMED', $entry->fresh()->status->value);
+        $this->assertDatabaseCount('benefit_payments', 1);
+        $this->assertDatabaseMissing('audit_logs', ['action' => 'benefit.marked_unclaimed']);
+    }
+
+    public function test_unclaimed_requires_staff_permission_and_a_cleared_roster_entry(): void
+    {
+        [$schedule, $entries] = $this->batch();
+        $entry = $entries->first();
+        $entry->update(['status' => 'PENDING']);
+        $schedule->recipients()->where('benefit_entitlement_id', $entry->id)->update(['outcome' => 'SELECTED']);
+        app(BenefitScheduling::class)->start($schedule);
+
+        Livewire::test(Details::class)->call('open', 'benefit', $entry->id, $schedule->id, false, true)
+            ->call('markUnclaimed')->assertSee('This beneficiary is not awaiting payment.');
+        $this->actingAs(User::factory()->admin()->create());
+        Livewire::test(Details::class)->call('open', 'benefit', $entry->id, $schedule->id)
+            ->assertDontSee('Mark as Unclaimed')->call('markUnclaimed')->assertForbidden();
+
+        $this->assertSame('PENDING', $entry->fresh()->status->value);
+        $this->assertDatabaseMissing('audit_logs', ['action' => 'benefit.marked_unclaimed']);
     }
 
     public function test_live_release_hold_excludes_a_second_operator_until_the_claim_is_locked(): void

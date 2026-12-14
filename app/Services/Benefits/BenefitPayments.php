@@ -78,6 +78,31 @@ class BenefitPayments
         abort_if($entry->release_session !== null && ! $this->ownsHold($entry), 409, 'Another session has reserved this entitlement for release.');
     }
 
+    public function markUnclaimed(BenefitEntitlement $entitlement): void
+    {
+        Gate::authorize('manage', BenefitSchedule::class);
+
+        DB::transaction(function () use ($entitlement): void {
+            $schedule = $this->lockSchedule($entitlement);
+            abort_unless($schedule->canProcess(), 409, 'Only an ongoing payout can be marked unclaimed.');
+            $entry = $schedule->entitlements()->lockForUpdate()->findOrFail($entitlement->id);
+            $previous = $entry->status;
+            abort_unless(in_array($previous, [BenefitStatus::Pending, BenefitStatus::Unpaid], true)
+                && $this->eligibility->recipientClearedForClaim($schedule, $entry), 409, 'This payout is no longer pending.');
+            $this->ensureHoldAvailable($entry);
+            abort_if($entry->payments()->whereNull('reversed_at')->exists(), 409, 'This benefit has already been paid.');
+            $recipient = $schedule->recipients()->where('benefit_entitlement_id', $entry->id);
+            $awaitingPayment = $schedule->published_at !== null
+                ? (clone $recipient)->whereIn('outcome', ['PENDING', 'UNCLAIMED', 'REVERSED'])->exists()
+                : ! (clone $recipient)->whereIn('outcome', ['CLAIMED', 'EXCLUDED'])->exists();
+            abort_unless($awaitingPayment, 409, 'This beneficiary is not awaiting payment.');
+
+            $entry->forceFill(['status' => BenefitStatus::Unclaimed, 'release_held_by' => null, 'release_session' => null])->save();
+            $recipient->update(['outcome' => 'UNCLAIMED']);
+            BenefitAudit::record('benefit.marked_unclaimed', $entry, ['previous_status' => $previous->value]);
+        }, 3);
+    }
+
     public function claim(BenefitEntitlement $entitlement, array $data): BenefitPayment
     {
         Gate::authorize('manage', BenefitSchedule::class);
@@ -151,14 +176,16 @@ class BenefitPayments
 
     private function lockSchedule(BenefitEntitlement $entitlement): BenefitSchedule
     {
-        return BenefitSchedule::query()->with('program')->lockForUpdate()->findOrFail($entitlement->benefit_schedule_id);
+        $schedule = BenefitSchedule::query()->with('program')->lockForUpdate()->findOrFail($entitlement->benefit_schedule_id);
+        if ($schedule->rule_snapshot['local_demo'] ?? false) {
+            abort_unless(app()->environment('local') && in_array(DB::connection()->getConfig('host'), ['localhost', '127.0.0.1', '::1'], true), 403, 'Demo payout schedules can only be used with a local database.');
+        }
+
+        return $schedule;
     }
 
     private function lockPayableEntitlement(BenefitEntitlement $entitlement, BenefitSchedule $schedule, ?Carbon $eligibilityDate, bool $recorded = false): array
     {
-        if ($schedule->rule_snapshot['local_demo'] ?? false) {
-            abort_unless(app()->environment('local') && in_array(DB::connection()->getConfig('host'), ['localhost', '127.0.0.1', '::1'], true), 403, 'Demo payout schedules can only be used with a local database.');
-        }
         $entitlement = BenefitEntitlement::query()->lockForUpdate()->findOrFail($entitlement->id);
         $senior = SeniorCitizen::query()->lockForUpdate()->findOrFail($entitlement->senior_citizen_id);
         abort_unless($schedule->claimIsPending($entitlement->status) && $entitlement->benefit_schedule_id === $schedule->id, 409, 'This entitlement is not awaiting payment.');
