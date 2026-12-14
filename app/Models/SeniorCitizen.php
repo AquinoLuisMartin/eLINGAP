@@ -7,6 +7,7 @@ use App\Services\Sms\SmsText;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -58,6 +59,25 @@ class SeniorCitizen extends Model
             'classification_verified_at' => 'datetime',
             'tss_verified_at' => 'datetime',
         ];
+    }
+
+    protected function verifiedAt(): Attribute
+    {
+        return $this->eligibilityTimestamp();
+    }
+
+    protected function idGeneratedAt(): Attribute
+    {
+        return $this->eligibilityTimestamp();
+    }
+
+    private function eligibilityTimestamp(): Attribute
+    {
+        // Keep the UTC offset when PostgreSQL and the application use different timezones.
+        return Attribute::make(
+            get: fn ($value) => $value === null ? null : $this->asDateTime($value)->timezone(config('app.timezone')),
+            set: fn ($value) => $value === null ? null : $this->asDateTime($value)->toIso8601String(),
+        )->withoutObjectCaching();
     }
 
     public function barangay(): BelongsTo

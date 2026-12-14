@@ -76,8 +76,8 @@
                                 </div>
                                 @if ($form['claimant_type'] === 'REPRESENTATIVE')
                                     <div class="grid gap-3 sm:grid-cols-2">
-                                        <label class="field-label">Representative's full name<input wire:model.live.blur="form.claimant_name" maxlength="350" required></label>
-                                        <label class="field-label">Relationship to senior citizen<input wire:model.live.blur="form.claimant_relationship" maxlength="100" required></label>
+                                        <label class="field-label">Representative's full name<input wire:model.live.blur="form.claimant_name" data-uppercase maxlength="350" required></label>
+                                        <label class="field-label">Relationship to senior citizen<input wire:model.live.blur="form.claimant_relationship" data-uppercase maxlength="100" required></label>
                                         <div class="field-label">
                                             <label data-select-label>Presented valid ID type</label>
                                             <x-select label="Presented valid ID type" wire:model.live="form.presented_id_type" searchable inline required>

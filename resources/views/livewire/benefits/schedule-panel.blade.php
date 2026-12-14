@@ -267,11 +267,12 @@
                         <td data-label="Barangay">{{ $entry->seniorCitizen->barangay->name }}</td>
                         <td data-label="Benefit amount">{{ $entry->payoutAmount() === null ? 'Awaiting funds' : \App\Support\PhilippineCurrency::format($entry->payoutAmount()) }}</td>
                         <td data-label="Claim status">
-                            <x-badge :status="match (true) {
+                            @php($recipientStatus = match (true) {
                                 (bool) $payment, $entry->scheduleStatusLabel() === 'Claimed' => 'CLAIMED',
                                 $schedule->status === 'CLOSED', $entry->scheduleStatusLabel() === 'Unclaimed' => 'UNCLAIMED',
                                 default => 'PENDING',
-                            }" />
+                            })
+                            <x-badge :status="$recipientStatus" :class="$recipientStatus === 'UNCLAIMED' ? 'min-w-max whitespace-nowrap' : ''" />
                         </td>
                         <td data-label="Claimed by">{{ $payment?->claimant_name ?? '—' }}</td>
                         <td data-label="Claim date">

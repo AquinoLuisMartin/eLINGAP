@@ -49,7 +49,7 @@ class BenefitEligibility
             default => [],
         };
 
-        if (app()->isProduction() && ! in_array($program->benefit_code, ['december-assistance', Program::LOCAL_PENSION], true)) {
+        if (app()->isProduction() && ! in_array($program->benefit_code, ['december-assistance', 'december-assistance-100', Program::LOCAL_PENSION], true)) {
             $rules['enrolled_only'] = true;
         }
 
@@ -106,7 +106,8 @@ class BenefitEligibility
         if ($senior->birth_date->copy()->addYears(60)->gt($on)) {
             return 'The senior has not reached age 60.';
         }
-        if ($senior->verified_at->copy()->startOfDay()->gt($on) || $senior->id_generated_at->copy()->startOfDay()->gt($on)) {
+        $nextDay = $on->copy()->timezone(config('app.timezone'))->addDay()->startOfDay();
+        if ($senior->verified_at->gte($nextDay) || $senior->id_generated_at->gte($nextDay)) {
             return 'Verification and ID issuance must precede eligibility.';
         }
         if ((isset($rules['age_min']) && $senior->birth_date->copy()->addYearsNoOverflow((int) $rules['age_min'])->gt($on))

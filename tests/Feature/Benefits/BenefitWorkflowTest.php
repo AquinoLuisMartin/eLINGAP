@@ -232,7 +232,7 @@ class BenefitWorkflowTest extends TestCase
         $this->assertDatabaseHas('audit_logs', ['action' => 'senior_citizen.id_generated', 'auditable_id' => $senior->id]);
     }
 
-    public function test_production_limits_automatic_enrollment_to_the_two_default_programs(): void
+    public function test_production_automatically_assigns_age_100_programs_without_enrolling_other_manual_programs(): void
     {
         $this->app->instance('env', 'production');
         Storage::fake('local');
@@ -253,12 +253,68 @@ class BenefitWorkflowTest extends TestCase
         $this->artisan('benefits:sync-centenarians')->expectsOutput('0 new centenarian entitlements and 0 program assignments saved.')->assertSuccessful();
 
         foreach ($seniors as $age => $senior) {
-            $expected = $age === 80 ? ['december-assistance', Program::LOCAL_PENSION] : [Program::LOCAL_PENSION];
+            $expected = match ($age) {
+                80 => ['december-assistance', Program::LOCAL_PENSION],
+                100 => ['december-assistance-100', Program::EXPANDED_CENTENARIANS, Program::LOCAL_PENSION],
+                default => [Program::LOCAL_PENSION],
+            };
             $this->assertEqualsCanonicalizing($expected, $senior->activeAssignments()->with('program')->get()->pluck('program.benefit_code')->all());
         }
 
+        $this->assertSame('AGE-100', $this->program(Program::EXPANDED_CENTENARIANS)->benefitEntitlements()->sole()->period_key);
+        Livewire::test(SeniorRecord::class, ['seniorId' => $seniors[100]->id])
+            ->assertSeeHtml('<li>December Assistance Program (100)</li>')
+            ->assertSeeHtml('<li>Expanded Centenarian Program</li>');
+        $this->assertDatabaseEmpty('benefit_payments');
         $assignment = app(BenefitAssignment::class)->assign($seniors[90], $this->program('december-assistance-90'));
         $this->assertSame(auth()->id(), $assignment->assigned_by);
+    }
+
+    #[TestWith([0])]
+    #[TestWith([18])]
+    public function test_new_age_60_registrations_qualify_for_december_assistance_on_the_local_id_issuance_date(int $hour): void
+    {
+        $this->travelTo(now()->setTime($hour, 30));
+        DB::statement("SET LOCAL TIME ZONE 'UTC'");
+        $barangay = Barangay::create(['name' => 'Synthetic Barangay', 'code' => 'T0']);
+        $response = $this->post(route('senior-citizens.store'), [
+            'requirements_status' => 'CHECKED', 'requirements_checks' => ['identity' => true, 'residency' => true, 'authorization' => false],
+            'barangay_id' => $barangay->id, 'first_name' => 'Synthetic', 'last_name' => 'Applicant',
+            'birth_date' => '1966-12-10', 'sex' => 'FEMALE', 'address' => 'Synthetic address',
+            'contact_number' => '09171234567',
+        ])->assertSessionHasNoErrors();
+        $senior = SeniorCitizen::sole();
+        $response->assertRedirect(route('senior-id.show', $senior));
+        $this->assertDatabaseEmpty('beneficiaries');
+        $this->app->instance('env', 'production');
+
+        app(SeniorEligibilityRecord::class)->issueId($senior);
+
+        $senior->refresh();
+        $this->assertSame('2026-12-10', $senior->verified_at->toDateString());
+        $this->assertSame('2026-12-10', $senior->id_generated_at->toDateString());
+        $this->assertSame('ACTIVE', $senior->beneficiaries()
+            ->whereRelation('program', 'benefit_code', 'december-assistance')->sole()->status);
+    }
+
+    public function test_production_sync_assigns_both_centennial_programs_to_previously_issued_seniors(): void
+    {
+        $this->app->instance('env', 'production');
+        $already100 = $this->senior(['birth_date' => '1926-06-01']);
+        $turning100 = $this->senior(['birth_date' => '1926-12-11']);
+        $withoutId = $this->senior(['birth_date' => '1926-06-01', 'id_generated_at' => null]);
+        $programIds = Program::whereIn('benefit_code', ['december-assistance-100', Program::EXPANDED_CENTENARIANS])->pluck('id')->all();
+
+        $this->artisan('benefits:sync-assignments')->assertSuccessful();
+        $this->assertEqualsCanonicalizing($programIds, $already100->activeAssignments()->whereIn('program_id', $programIds)->pluck('program_id')->all());
+        $this->assertFalse($turning100->activeAssignments()->whereIn('program_id', $programIds)->exists());
+        $this->assertFalse($withoutId->activeAssignments()->exists());
+
+        $this->travel(1)->day();
+        $this->artisan('benefits:sync-assignments')->assertSuccessful();
+        $this->assertEqualsCanonicalizing($programIds, $turning100->activeAssignments()->whereIn('program_id', $programIds)->pluck('program_id')->all());
+        $this->artisan('benefits:sync-assignments')->expectsOutput('0 automatic program assignments saved.')->assertSuccessful();
+        $this->assertDatabaseEmpty('benefit_payments');
     }
 
     public function test_generated_osca_ids_use_the_issuance_year_and_database_sequence(): void

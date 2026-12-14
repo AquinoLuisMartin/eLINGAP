@@ -136,12 +136,11 @@ class ExpandedCentenarianEligibility
 
         $on = today();
         $rules = $this->eligibility->rulesFor($program);
-        if ($rules['enrolled_only']) {
-            return $totals;
-        }
+        $milestones = $rules['milestones'] ?? [];
+        $automaticMilestones = $rules['enrolled_only'] ? array_intersect_key($milestones, [100 => true]) : $milestones;
 
         $snapshot = json_encode([...$rules, 'government_level' => $program->government_level, 'program_name' => $program->name], JSON_THROW_ON_ERROR);
-        foreach ($rules['milestones'] ?? [] as $age => $amount) {
+        foreach ($automaticMilestones as $age => $amount) {
             $this->candidates($program, $on)->where('milestones.age', $age)
                 ->when($seniorId !== null, fn ($query) => $query->whereKey($seniorId))
                 ->chunkById(200, function ($candidates) use ($program, $on, $snapshot, $age, $amount, &$totals): void {
