@@ -317,6 +317,51 @@ class BenefitWorkflowTest extends TestCase
         $this->assertDatabaseEmpty('benefit_payments');
     }
 
+    public function test_age_program_backfill_populates_the_masterlist_without_changing_existing_assignments(): void
+    {
+        $this->app->instance('env', 'production');
+        $newSenior = $this->senior(['birth_date' => '1966-12-10']);
+        $centenarian = $this->senior(['birth_date' => '1926-06-01']);
+        $withoutId = $this->senior(['id_generated_at' => null]);
+        $outsideTier = $this->senior(['birth_date' => '1936-06-01']);
+        $december = $this->program('december-assistance');
+        $existing = $outsideTier->beneficiaries()->create([
+            'program_id' => $december->id, 'enrolled_on' => today()->subYear(), 'status' => 'ACTIVE', 'assigned_by' => auth()->id(),
+        ]);
+        $inactive = $this->senior()->beneficiaries()->create([
+            'program_id' => $december->id, 'enrolled_on' => today()->subYear(), 'status' => 'INACTIVE',
+        ]);
+        $inactiveCentenarian = $this->senior(['birth_date' => '1926-06-01']);
+        $inactiveMilestone = $inactiveCentenarian->beneficiaries()->create([
+            'program_id' => $this->program(Program::EXPANDED_CENTENARIANS)->id,
+            'enrolled_on' => today()->subMonth(), 'status' => 'INACTIVE',
+        ]);
+        $december100 = $this->program('december-assistance-100');
+        $inactiveCentenarian->beneficiaries()->create([
+            'program_id' => $december100->id, 'enrolled_on' => today()->subMonth(), 'status' => 'INACTIVE',
+        ]);
+        $centenarianSearch = route('senior-citizens.index', ['search' => $centenarian->osca_id_number, 'search_by' => 'osca_id']);
+        $this->get($centenarianSearch)->assertSee('None assigned');
+
+        $migration = require database_path('migrations/2026_12_14_122442_backfill_automatic_age_program_assignments.php');
+        $migration->up();
+        $migration->up();
+
+        $this->assertSame([$december->id], $newSenior->activeAssignments()->pluck('program_id')->all());
+        $this->get($centenarianSearch)->assertSee($december100->name)
+            ->assertSee('Expanded Centenarian Program')->assertDontSee('None assigned');
+        $this->get(route('senior-citizens.index', ['program_id' => $december100->id]))
+            ->assertViewHas('seniorCitizens', fn ($rows) => $rows->modelKeys() === [$centenarian->id]);
+        $this->assertSame([$existing->id], $outsideTier->activeAssignments()->get()->modelKeys());
+        $this->assertSame('INACTIVE', $inactive->fresh()->status);
+        $this->assertSame('INACTIVE', $inactiveMilestone->fresh()->status);
+        $this->assertFalse($withoutId->beneficiaries()->exists());
+        $entitlement = BenefitEntitlement::sole();
+        $this->assertSame($centenarian->id, $entitlement->senior_citizen_id);
+        $this->assertSame('AGE-100', $entitlement->period_key);
+        $this->assertDatabaseEmpty('benefit_payments');
+    }
+
     public function test_generated_osca_ids_use_the_issuance_year_and_database_sequence(): void
     {
         Storage::fake('local');

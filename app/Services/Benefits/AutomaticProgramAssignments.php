@@ -11,7 +11,7 @@ class AutomaticProgramAssignments
 {
     public function __construct(private BenefitEligibility $eligibility, private ExpandedCentenarianEligibility $centenarians) {}
 
-    public function sync(?int $seniorId = null, ?int $programId = null): int
+    public function sync(?int $seniorId = null, ?int $programId = null, bool $missingOnly = false): int
     {
         $programs = Program::query()->whereIn('status', ['ACTIVE', 'UPCOMING'])
             ->when($programId !== null, fn ($query) => $query->whereKey($programId))
@@ -19,17 +19,19 @@ class AutomaticProgramAssignments
                 ->orWhere('benefit_rules->enrolled_only', false))
             ->get()->filter(fn (Program $program) => $program->benefit_code !== Program::EXPANDED_CENTENARIANS && ! $this->eligibility->rulesFor($program)['enrolled_only']);
         $rulesByProgram = $programs->mapWithKeys(fn (Program $program) => [$program->id => $this->eligibility->rulesFor($program)]);
-        $renewableIds = $rulesByProgram->reject(fn ($rules) => $rules['cadence'] === 'MILESTONE')->keys()->all();
+        $renewableIds = $missingOnly ? [] : $rulesByProgram->reject(fn ($rules) => $rules['cadence'] === 'MILESTONE')->keys()->all();
         $on = today();
         $count = $programId === null || $this->centenarians->program()?->id === $programId
-            ? $this->centenarians->sync($seniorId)['assignments'] : 0;
+            ? $this->centenarians->sync($seniorId, backfillAge100: $missingOnly)['assignments'] : 0;
         if ($programs->isEmpty()) {
             return $count;
         }
         SeniorCitizen::query()->where('status', 'VERIFIED')->whereNotNull('id_generated_at')
             ->when($seniorId !== null, fn ($query) => $query->whereKey($seniorId))
-            ->select('id')->chunkById(200, function ($batch) use ($programs, $rulesByProgram, $renewableIds, $on, &$count): void {
-                $count += DB::transaction(function () use ($batch, $programs, $rulesByProgram, $renewableIds, $on): int {
+            ->when($missingOnly && $programId !== null, fn ($query) => $query
+                ->whereDoesntHave('beneficiaries', fn ($assignments) => $assignments->where('program_id', $programId)))
+            ->select('id')->chunkById(200, function ($batch) use ($programs, $rulesByProgram, $renewableIds, $on, $missingOnly, &$count): void {
+                $count += DB::transaction(function () use ($batch, $programs, $rulesByProgram, $renewableIds, $on, $missingOnly): int {
                     $seniors = SeniorCitizen::query()->whereKey($batch->modelKeys())->orderBy('id')->lockForUpdate()
                         ->with(['barangay', 'beneficiaries.program'])->get();
                     $changed = 0;
@@ -42,7 +44,7 @@ class AutomaticProgramAssignments
                         foreach ($qualified as $program) {
                             $assignment = $senior->beneficiaries->firstWhere('program_id', $program->id)
                                 ?? $senior->beneficiaries()->make(['program_id' => $program->id, 'enrolled_on' => $on]);
-                            if (! $assignment->exists || $assignment->status !== 'ACTIVE') {
+                            if (! $assignment->exists || (! $missingOnly && $assignment->status !== 'ACTIVE')) {
                                 $assignment->fill(['status' => 'ACTIVE', 'assigned_at' => now(), 'assigned_by' => null])->save();
                                 BenefitAudit::record('beneficiary.enrolled', $assignment, ['program_id' => $program->id, 'automatic' => true]);
                                 $changed++;

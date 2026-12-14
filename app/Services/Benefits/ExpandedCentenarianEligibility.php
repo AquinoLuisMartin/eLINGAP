@@ -127,7 +127,7 @@ class ExpandedCentenarianEligibility
         return false;
     }
 
-    public function sync(?int $seniorId = null): array
+    public function sync(?int $seniorId = null, bool $backfillAge100 = false): array
     {
         $totals = ['entitlements' => 0, 'assignments' => 0];
         if (! $program = $this->program()) {
@@ -137,17 +137,20 @@ class ExpandedCentenarianEligibility
         $on = today();
         $rules = $this->eligibility->rulesFor($program);
         $milestones = $rules['milestones'] ?? [];
-        $automaticMilestones = $rules['enrolled_only'] ? array_intersect_key($milestones, [100 => true]) : $milestones;
+        $automaticMilestones = $backfillAge100 || $rules['enrolled_only'] ? array_intersect_key($milestones, [100 => true]) : $milestones;
+        $eligible = $this->candidates($program, $on)
+            ->when($backfillAge100, fn ($query) => $query
+                ->whereDoesntHave('beneficiaries', fn ($assignments) => $assignments->where('program_id', $program->id)));
 
         $snapshot = json_encode([...$rules, 'government_level' => $program->government_level, 'program_name' => $program->name], JSON_THROW_ON_ERROR);
         foreach ($automaticMilestones as $age => $amount) {
-            $this->candidates($program, $on)->where('milestones.age', $age)
+            $atAge = (clone $eligible)->where('milestones.age', $age);
+            (clone $atAge)
                 ->when($seniorId !== null, fn ($query) => $query->whereKey($seniorId))
-                ->chunkById(200, function ($candidates) use ($program, $on, $snapshot, $age, $amount, &$totals): void {
-                    $counts = DB::transaction(function () use ($candidates, $program, $on, $snapshot, $age, $amount): array {
+                ->chunkById(200, function ($candidates) use ($atAge, $program, $on, $snapshot, $age, $amount, $backfillAge100, &$totals): void {
+                    $counts = DB::transaction(function () use ($candidates, $atAge, $program, $on, $snapshot, $age, $amount, $backfillAge100): array {
                         SeniorCitizen::query()->whereKey($candidates->modelKeys())->orderBy('id')->lockForUpdate()->get(['id']);
-                        $eligibleIds = $this->candidates($program, $on)->where('milestones.age', $age)->whereKey($candidates->modelKeys())
-                            ->toBase()->pluck('id');
+                        $eligibleIds = (clone $atAge)->whereKey($candidates->modelKeys())->toBase()->pluck('id');
                         $now = now();
                         $entitlements = BenefitEntitlement::query()->insertOrIgnore($eligibleIds->map(fn ($id) => [
                             'program_id' => $program->id, 'senior_citizen_id' => $id,
@@ -157,7 +160,7 @@ class ExpandedCentenarianEligibility
                         ])->all());
 
                         $existing = Beneficiary::query()->where('program_id', $program->id)->whereIn('senior_citizen_id', $eligibleIds);
-                        $assignments = (clone $existing)->where('status', 'INACTIVE')
+                        $assignments = $backfillAge100 ? 0 : (clone $existing)->where('status', 'INACTIVE')
                             ->update(['status' => 'ACTIVE', 'assigned_at' => $now, 'assigned_by' => null]);
                         $assignments += Beneficiary::query()->insertOrIgnore($eligibleIds->diff($existing->pluck('senior_citizen_id'))->map(fn ($id) => [
                             'program_id' => $program->id, 'senior_citizen_id' => $id, 'enrolled_on' => $on->toDateString(),
