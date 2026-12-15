@@ -29,14 +29,19 @@ class FinalizedPayoutWorkflowTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_rescheduling_an_ongoing_payout_pauses_claims_and_preserves_the_roster_and_payments(): void
+    #[TestWith([false])]
+    #[TestWith([true])]
+    public function test_rescheduling_a_scheduled_payout_preserves_the_roster_and_prior_claims(bool $previouslyStarted): void
     {
         [$schedule, $entries, $staff] = $this->batch();
         [$claimed, $unpaid] = $entries;
-        $scheduling = app(BenefitScheduling::class);
-        $scheduling->start($schedule);
         $payments = app(BenefitPayments::class);
-        $payment = $payments->claim($claimed, $this->receipt());
+        $payment = null;
+        if ($previouslyStarted) {
+            app(BenefitScheduling::class)->start($schedule);
+            $payment = $payments->claim($claimed, $this->receipt());
+            $this->simulatePreviouslyPausedPayout($schedule);
+        }
         $date = today()->addDay();
 
         Livewire::actingAs(User::factory()->admin()->create())->test(SchedulePanel::class, ['scheduleId' => $schedule->id])
@@ -47,28 +52,26 @@ class FinalizedPayoutWorkflowTest extends TestCase
             ->set('reschedule.date', $date->toDateString())->set('reschedule.start_time', '13:00')
             ->set('reschedule.end_time', '12:00')->set('reschedule.location', 'replacement venue')
             ->call('saveReschedule')->assertHasErrors('end_time');
-        $this->assertSame('Ongoing', $schedule->fresh()->workflowLabel());
+        $this->assertSame('Synthetic venue', $schedule->fresh()->location);
 
-        $panel->set('reschedule.end_time', '16:00');
-        $payments->holdForRelease($unpaid);
-        $panel->call('saveReschedule')->assertHasErrors('reschedule');
-        $payments->releaseHold($unpaid);
-
-        $panel->call('saveReschedule')
+        $panel->set('reschedule.end_time', '16:00')->call('saveReschedule')
             ->assertHasNoErrors()->assertSee('REPLACEMENT VENUE')->assertSee('Start Payout');
         $updated = $schedule->fresh();
         $this->assertSame('Scheduled', $updated->workflowLabel());
         $this->assertSame($date->copy()->setHour(13)->toDateTimeString(), $updated->scheduled_at->toDateTimeString());
         $this->assertSame($date->copy()->setHour(16)->toDateTimeString(), $updated->ends_at->toDateTimeString());
         $this->assertSame($entries->modelKeys(), $updated->entitlements()->orderBy('id')->pluck('id')->all());
-        $this->assertSame('CLAIMED', $claimed->fresh()->status->value);
-        $this->assertNull($payment->fresh()->reversed_at);
+        if ($payment) {
+            $this->assertSame('CLAIMED', $claimed->fresh()->status->value);
+            $this->assertNull($payment->fresh()->reversed_at);
+        }
+        $this->assertSame($previouslyStarted ? $schedule->firstPayoutDay()->toDateString() : $date->toDateString(), $updated->firstPayoutDay()->toDateString());
         $this->assertDatabaseHas('audit_logs', ['action' => 'benefit.schedule_rescheduled', 'auditable_id' => $schedule->id, 'user_id' => $staff->id]);
         $this->reject(fn () => $payments->claim($unpaid, $this->receipt()), 422);
 
         $this->travelTo($date->copy()->setHour(13));
-        $scheduling->start($updated);
-        $payments->claim($unpaid, $this->receipt(['actual_claimed_at' => $payment->paid_at->format('Y-m-d\TH:i')]));
+        $panel->call('start')->assertSee('Finalize Payout');
+        $payments->claim($unpaid, $this->receipt($payment ? ['actual_claimed_at' => $payment->paid_at->format('Y-m-d\TH:i')] : []));
         $this->assertSame('CLAIMED', $unpaid->fresh()->status->value);
     }
 
@@ -79,8 +82,10 @@ class FinalizedPayoutWorkflowTest extends TestCase
             ->assertDontSee('Cancel Payout')->call('cancelPayout')->assertForbidden();
         $this->assertSame('Scheduled', $schedule->fresh()->workflowLabel());
 
-        $panel = Livewire::actingAs($staff)->test(SchedulePanel::class, ['scheduleId' => $schedule->id]);
-        $panel->assertSee('Cancel Payout')->call('cancelPayout')->assertRedirect(route('payout-schedules.history'));
+        $this->actingAs($staff)->get(route('payout-schedules.manage', ['benefitSchedule' => $schedule, 'from' => 'processing']))
+            ->assertSeeTextInOrder(['Start Payout', 'Reschedule Payout', 'Cancel Payout'])->assertDontSeeText('Finalize Payout');
+        Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])
+            ->call('cancelPayout')->assertRedirect(route('payout-schedules.history'));
         $this->assertSame('Cancelled', $schedule->fresh()->workflowLabel());
         $this->assertNull($schedule->fresh()->started_at);
         $this->assertSame(0, $schedule->entitlements()->count());
@@ -92,7 +97,7 @@ class FinalizedPayoutWorkflowTest extends TestCase
         $this->get(route('payout-schedules.history'))->assertSee($schedule->reference_number);
     }
 
-    public function test_cancelling_an_ongoing_payout_preserves_claims_and_releases_the_unpaid_benefits(): void
+    public function test_cancelling_a_previously_paused_payout_preserves_claims_and_releases_the_unpaid_benefits(): void
     {
         [$schedule, $entries] = $this->batch();
         [$claimed, $unpaid] = $entries;
@@ -102,8 +107,8 @@ class FinalizedPayoutWorkflowTest extends TestCase
         $staleClaim = Livewire::test(Details::class)->call('open', 'benefit', $unpaid->id, null, false, true)
             ->set('form.claimant_type', 'SELF')->set('form.receipt_confirmed', true);
 
+        $this->simulatePreviouslyPausedPayout($schedule);
         Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])
-            ->assertSee('Finalize Payout')->assertSee('Cancel Payout')
             ->call('cancelPayout')->assertRedirect(route('payout-schedules.history'));
         $this->assertSame($schedule->id, $claimed->fresh()->benefit_schedule_id);
         $this->assertSame('CLAIMED', $claimed->fresh()->status->value);
@@ -125,21 +130,41 @@ class FinalizedPayoutWorkflowTest extends TestCase
         $this->assertSame('Unclaimed', $schedule->fresh()->listedEntitlements()->findOrFail($unpaid->id)->scheduleStatusLabel());
     }
 
-    public function test_a_reserved_release_must_be_resolved_before_cancelling_a_payout(): void
+    public function test_a_reserved_release_must_be_resolved_before_rescheduling_or_cancelling_a_payout(): void
     {
         [$schedule, $entries] = $this->batch();
         $schedule->update(['scheduled_at' => now()->subHour(), 'ends_at' => now()->addHour()]);
         app(BenefitScheduling::class)->start($schedule);
         $payments = app(BenefitPayments::class);
         $payments->holdForRelease($entries->first());
-        $panel = Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id]);
+        $this->simulatePreviouslyPausedPayout($schedule);
+        $panel = Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])
+            ->call('reviewReschedule')->set('reschedule.date', today()->addDay()->toDateString());
+        $panel->call('saveReschedule')->assertHasErrors('reschedule')->assertSee('Resolve reserved releases before rescheduling this payout.');
         $panel->call('cancelPayout')->assertHasErrors('cancelPayout')->assertSee('Resolve reserved releases before cancelling this payout.');
-        $this->assertSame('Ongoing', $schedule->fresh()->workflowLabel());
+        $this->assertSame('Scheduled', $schedule->fresh()->workflowLabel());
         $this->assertSame(2, $schedule->entitlements()->count());
 
         $payments->releaseHold($entries->first());
         $panel->call('cancelPayout')->assertRedirect(route('payout-schedules.history'));
         $this->assertSame('Cancelled', $schedule->fresh()->workflowLabel());
+    }
+
+    public function test_ongoing_payout_hides_and_rejects_rescheduling_and_cancellation(): void
+    {
+        [$schedule] = $this->batch();
+        $stalePanel = Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])->call('reviewReschedule');
+        app(BenefitScheduling::class)->start($schedule);
+
+        $this->get(route('payout-schedules.manage', ['benefitSchedule' => $schedule, 'from' => 'processing']))
+            ->assertSeeText('Finalize Payout')->assertSeeText('Update Status')
+            ->assertDontSeeText('Reschedule Payout')->assertDontSeeText('Cancel Payout')->assertDontSeeText('Start Payout');
+        $stalePanel->call('saveReschedule')->assertStatus(409);
+        Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])->call('cancelPayout')->assertStatus(409);
+
+        $this->assertSame('Ongoing', $schedule->fresh()->workflowLabel());
+        $this->assertDatabaseMissing('audit_logs', ['action' => 'benefit.schedule_rescheduled', 'auditable_id' => $schedule->id]);
+        $this->assertDatabaseMissing('audit_logs', ['action' => 'benefit.schedule_cancelled', 'auditable_id' => $schedule->id]);
     }
 
     public function test_staff_can_resume_after_the_window_and_finalize_with_unclaimed_benefits(): void
@@ -394,12 +419,22 @@ class FinalizedPayoutWorkflowTest extends TestCase
         $panel
             ->set('search', 'SYN-0002')->assertViewHas('entries', fn ($rows) => $rows->total() === 1)
             ->assertViewHas('recipientTotal', 2)->set('search', '');
-        $panel->call('editSchedule')->set('edit.batch_name', 'Updated batch')->set('edit.location', 'Updated venue')->set('edit.remarks', 'Synthetic remarks')
+        $panel->call('start')->assertDontSee('Edit Schedule')->assertSee('Update Status');
+        $panel->call('editSchedule')->assertStatus(409);
+    }
+
+    public function test_edit_schedule_is_visible_only_before_publication(): void
+    {
+        [$schedule] = $this->batch(publish: false);
+        $panel = Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])
+            ->assertSee('Edit Schedule')->call('editSchedule')
+            ->set('edit.batch_name', 'Updated batch')->set('edit.location', 'Updated venue')->set('edit.remarks', 'Synthetic remarks')
             ->call('saveSchedule')->assertHasNoErrors()->assertSee('UPDATED BATCH');
         $this->assertSame('UPDATED BATCH', $schedule->fresh()->batch_name);
         $this->assertSame('UPDATED VENUE', $schedule->fresh()->location);
-        $panel->call('start')->assertDontSee('Edit Schedule')->assertSee('Update Status');
-        $panel->call('editSchedule')->assertStatus(409);
+
+        $panel->call('publish')->assertSee('Scheduled')->assertDontSee('Edit Schedule')
+            ->assertSee('Send payout SMS')->assertSee('Start Payout')->assertSee('Reschedule Payout')->assertSee('Cancel Payout');
     }
 
     public function test_post_payout_eligibility_uses_the_actual_date_when_death_occurred_later(): void
@@ -451,7 +486,16 @@ class FinalizedPayoutWorkflowTest extends TestCase
         $this->assertSame(0, $ageBatch->entitlements()->count());
     }
 
-    private function batch(): array
+    private function simulatePreviouslyPausedPayout(BenefitSchedule $schedule): void
+    {
+        $schedule->refresh();
+        $schedule->forceFill([
+            'started_at' => null, 'started_by' => null,
+            'rule_snapshot' => [...$schedule->rule_snapshot, 'original_payout_on' => $schedule->firstPayoutDay()->toDateString()],
+        ])->save();
+    }
+
+    private function batch(bool $publish = true): array
     {
         $staff = User::factory()->create();
         $this->actingAs($staff);
@@ -476,7 +520,9 @@ class FinalizedPayoutWorkflowTest extends TestCase
             'scheduled_at' => $date->copy()->setHour(9)->toDateTimeString(), 'ends_at' => $date->copy()->setHour(11)->toDateTimeString(),
             'location' => 'Synthetic venue', 'batch_name' => 'Synthetic batch', 'amount' => 500, 'allow_representative' => true,
         ]);
-        $service->publish($schedule);
+        if ($publish) {
+            $service->publish($schedule);
+        }
         $this->travelTo($encodingDate);
 
         return [$schedule->fresh(), $schedule->entitlements()->orderBy('id')->get(), $staff];

@@ -173,7 +173,7 @@ class BenefitScheduling
         Gate::authorize('manage', BenefitSchedule::class);
         DB::transaction(function () use ($schedule): void {
             $schedule = BenefitSchedule::query()->with('program')->lockForUpdate()->findOrFail($schedule->id);
-            abort_unless($schedule->isPublished() && ! $schedule->isOngoing(), 409, 'Only scheduled payouts can be started.');
+            abort_unless($schedule->isScheduled(), 409, 'Only scheduled payouts can be started.');
             abort_unless($schedule->entitlements()->exists(), 422, 'Include at least one beneficiary before starting.');
             abort_unless($schedule->program->status === 'ACTIVE', 422, 'The program is not active.');
             $schedule->forceFill(['started_at' => now(), 'started_by' => auth()->id()])->save();
@@ -208,21 +208,21 @@ class BenefitScheduling
         }, 3);
     }
 
-    public function rescheduleOngoing(BenefitSchedule $schedule, array $data): void
+    public function rescheduleScheduled(BenefitSchedule $schedule, array $data): void
     {
         Gate::authorize('manage', BenefitSchedule::class);
-        $data = validator($data, [
-            'date' => ['required', 'date_format:Y-m-d'],
-            'start_time' => ['required', 'date_format:H:i'],
-            'end_time' => ['required', 'date_format:H:i', 'after:start_time'],
-            'location' => ['required', 'string', 'max:250'],
-        ], ['end_time.after' => 'Choose an end time after the start time.'])->validate();
-        $start = Carbon::parse($data['date'].' '.$data['start_time']);
-        $end = Carbon::parse($data['date'].' '.$data['end_time']);
-
-        DB::transaction(function () use ($schedule, $data, $start, $end): void {
+        DB::transaction(function () use ($schedule, $data): void {
             $schedule = BenefitSchedule::query()->lockForUpdate()->findOrFail($schedule->id);
-            abort_unless($schedule->isOngoing(), 409, 'Only ongoing payouts can be rescheduled here.');
+            abort_unless($schedule->isScheduled(), 409, 'Only scheduled payouts can be rescheduled here.');
+            $data = validator($data, [
+                'date' => ['required', 'date_format:Y-m-d'],
+                'start_time' => ['required', 'date_format:H:i'],
+                'end_time' => ['required', 'date_format:H:i', 'after:start_time'],
+                'location' => ['required', 'string', 'max:250'],
+            ], ['end_time.after' => 'Choose an end time after the start time.'])->validate();
+            $start = Carbon::parse($data['date'].' '.$data['start_time']);
+            $end = Carbon::parse($data['date'].' '.$data['end_time']);
+
             if ($schedule->entitlements()->whereNotNull('release_held_by')->exists()) {
                 throw ValidationException::withMessages(['reschedule' => 'Resolve reserved releases before rescheduling this payout.']);
             }
@@ -232,11 +232,9 @@ class BenefitScheduling
                 throw ValidationException::withMessages(['date' => 'Choose a future time on an eligible payout date for this program.']);
             }
 
-            $previous = $schedule->only(['scheduled_at', 'ends_at', 'location', 'started_at', 'started_by']);
-            $schedule->forceFill([
+            $previous = $schedule->only(['scheduled_at', 'ends_at', 'location']);
+            $schedule->fill([
                 'scheduled_at' => $start, 'ends_at' => $end, 'location' => mb_strtoupper($data['location']),
-                'started_at' => null, 'started_by' => null,
-                'rule_snapshot' => [...($schedule->rule_snapshot ?? []), 'original_payout_on' => $schedule->firstPayoutDay()->toDateString()],
             ])->save();
             BenefitAudit::record('benefit.schedule_rescheduled', $schedule, [
                 'previous' => $previous, 'current' => $schedule->only(['scheduled_at', 'ends_at', 'location']),
@@ -270,7 +268,7 @@ class BenefitScheduling
         Gate::authorize('manage', BenefitSchedule::class);
         DB::transaction(function () use ($schedule, $published): void {
             $schedule = BenefitSchedule::query()->lockForUpdate()->findOrFail($schedule->id);
-            abort_unless($published ? $schedule->isPublished() : $schedule->status === 'DRAFT', 409);
+            abort_unless($published ? $schedule->isScheduled() : $schedule->status === 'DRAFT', 409);
             if ($schedule->entitlements()->whereNotNull('release_held_by')->exists()) {
                 throw ValidationException::withMessages(['cancelPayout' => 'Resolve reserved releases before cancelling this payout.']);
             }

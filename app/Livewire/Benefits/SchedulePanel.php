@@ -101,6 +101,7 @@ class SchedulePanel extends Component
         Gate::authorize('manage', BenefitSchedule::class);
         $schedule = $this->schedule();
         abort_unless($schedule->canEdit(), 409);
+        $this->cancelReschedule();
         $this->edit = [
             'batch_name' => $schedule->batch_name ?? '', 'location' => $schedule->location,
             'scheduled_at' => $schedule->scheduled_at->format('Y-m-d\TH:i'),
@@ -127,7 +128,8 @@ class SchedulePanel extends Component
     {
         Gate::authorize('manage', BenefitSchedule::class);
         $schedule = $this->schedule();
-        abort_unless($schedule->isOngoing(), 409);
+        abort_unless(! $this->smsOnly && $schedule->isScheduled(), 409);
+        $this->reset('editing');
         $this->resetValidation();
         $this->reschedule = [
             'date' => $schedule->scheduled_at->toDateString(),
@@ -146,11 +148,12 @@ class SchedulePanel extends Component
 
     public function saveReschedule(BenefitScheduling $service): void
     {
-        $service->rescheduleOngoing($this->schedule(), $this->reschedule);
+        abort_unless(! $this->smsOnly, 409);
+        $service->rescheduleScheduled($this->schedule(), $this->reschedule);
         $this->cancelReschedule();
         $this->reset('preview', 'smsApproved');
         $this->message = app(BenefitSms::class)->template($this->schedule());
-        $this->notice = 'Payout rescheduled. Select Start Payout when you are ready to resume claims.';
+        $this->notice = 'Payout rescheduled. Select Start Payout when you are ready to record claims.';
     }
 
     public function publish(BenefitScheduling $service): void
@@ -162,6 +165,7 @@ class SchedulePanel extends Component
     public function start(BenefitScheduling $service): void
     {
         $service->start($this->schedule());
+        $this->cancelReschedule();
         $this->reset('editing');
         $this->notice = 'Payout is ongoing. Staff can now record claims.';
     }
@@ -235,6 +239,7 @@ class SchedulePanel extends Component
 
     public function cancelPayout(BenefitScheduling $service): void
     {
+        abort_unless(! $this->smsOnly, 409);
         $service->cancel($this->schedule(), published: true);
         session()->flash('status', 'Payout cancelled. Unpaid benefits are available for future schedules.');
         $this->redirectRoute('payout-schedules.history');

@@ -114,7 +114,7 @@
             <p class="field-error my-3" role="alert">Refresh the eligibility list before publishing this draft.</p>
         @endif
         @can('manage', \App\Models\BenefitSchedule::class)
-            @if ($canEdit)
+            @if ($canEdit && $schedule->status === 'DRAFT')
                 <div class="my-3"><button type="button" class="secondary-button" wire:click="editSchedule" wire:loading.attr="disabled">Edit Schedule</button></div>
                 @if ($editing)
                     <form wire:submit="saveSchedule" class="my-4 grid gap-3 sm:grid-cols-2">
@@ -141,18 +141,18 @@
                 <div class="my-4 flex flex-wrap items-center gap-3">
                     @if ($schedule->isOngoing())
                         <button type="button" class="primary-button" wire:click="reviewFinalization" wire:loading.attr="disabled">Finalize Payout</button>
-                        <button type="button" class="secondary-button" wire:click="reviewReschedule" wire:loading.attr="disabled" aria-expanded="{{ $rescheduling ? 'true' : 'false' }}">Reschedule Payout</button>
                     @else
                         <a class="secondary-button" href="{{ route('sms.blasts.create', ['benefit_schedule_id' => $schedule->id]) }}">Send payout SMS</a>
                         <button type="button" class="primary-button" wire:click="start" wire:loading.attr="disabled" data-confirm-title="Start Payout?" data-confirm="Starting this payout allows claims to be recorded." data-confirm-label="Start Payout">Start Payout</button>
+                        <button type="button" class="secondary-button" wire:click="reviewReschedule" wire:loading.attr="disabled" aria-expanded="{{ $rescheduling ? 'true' : 'false' }}">Reschedule Payout</button>
+                        <button type="button" class="danger-button" wire:click="cancelPayout" wire:loading.attr="disabled" data-confirm-title="Cancel this payout?" data-confirm="Recorded payments stay in the batch history. Unpaid benefits become available for a future schedule." data-confirm-label="Cancel Payout" data-confirm-tone="danger">Cancel Payout</button>
                     @endif
-                    <button type="button" class="danger-button" wire:click="cancelPayout" wire:loading.attr="disabled" data-confirm-title="Cancel this payout?" data-confirm="This ends claim processing for this batch. Recorded payments stay in the batch history. Unpaid benefits become available for a future schedule." data-confirm-label="Cancel Payout" data-confirm-tone="danger">Cancel Payout</button>
                 </div>
-                @if ($rescheduling && $schedule->isOngoing())
+                @if ($rescheduling && $schedule->isScheduled())
                     <form wire:submit="saveReschedule" class="my-4 grid gap-3 rounded-lg border border-[var(--line)] p-4 sm:grid-cols-2" aria-labelledby="reschedule-payout-title">
                         <div class="sm:col-span-2">
                             <h4 id="reschedule-payout-title" class="font-semibold">Reschedule Payout</h4>
-                            <p class="text-sm">Claim processing pauses until you start the payout again. Recorded claims stay in this batch.</p>
+                            <p class="text-sm">Update the payout date, time, and venue. The beneficiary list stays with this batch.</p>
                         </div>
                         <label class="field-label">New payout date<input type="date" wire:model="reschedule.date" required></label>
                         <label class="field-label">New venue<input wire:model="reschedule.location" data-uppercase class="uppercase" maxlength="250" required></label>

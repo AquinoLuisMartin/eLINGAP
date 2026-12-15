@@ -27,6 +27,11 @@ class BenefitSchedule extends Model
         return $this->status === 'APPROVED';
     }
 
+    public function isScheduled(): bool
+    {
+        return $this->isPublished() && $this->started_at === null;
+    }
+
     public function isOngoing(): bool
     {
         return $this->isPublished() && $this->started_at !== null;
