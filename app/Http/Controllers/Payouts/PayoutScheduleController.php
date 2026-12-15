@@ -35,7 +35,8 @@ class PayoutScheduleController extends Controller
         match ($tab) {
             'history' => $schedules->whereIn('status', ['CLOSED', 'CANCELLED']),
             'processing' => $schedules->where('status', 'APPROVED'),
-            default => $schedules->where(fn ($query) => $query->where('status', 'DRAFT')->orWhere(fn ($query) => $query->where('status', 'APPROVED')->whereNull('started_at'))),
+            default => $schedules->where(fn ($query) => $query->where('status', 'DRAFT')->orWhere(fn ($query) => $query->where('status', 'APPROVED')->whereNull('started_at')))
+                ->orderByRaw("case when status = 'DRAFT' and location = '' then 0 else 1 end"),
         };
 
         return view('payouts.schedules.index', [
@@ -107,11 +108,14 @@ class PayoutScheduleController extends Controller
         ];
         $programName = Str::of(Str::ascii($benefitSchedule->program->name))
             ->replaceMatches('/[<>:"\/\\\\|?*%\x00-\x1F\x7F]/', ' ')->squish()->limit(120, '')->trim(' .')->toString();
-        $start = $benefitSchedule->scheduled_at;
-        $end = $benefitSchedule->ends_at;
-        $window = $start->format('Y-m-d g-i A');
-        if ($end !== null) {
-            $window .= ' to '.$end->format($start->isSameDay($end) ? 'g-i A' : 'Y-m-d g-i A');
+        $window = 'unscheduled';
+        if (! $benefitSchedule->needsSchedulingDetails()) {
+            $start = $benefitSchedule->scheduled_at;
+            $end = $benefitSchedule->ends_at;
+            $window = $start->format('Y-m-d g-i A');
+            if ($end !== null) {
+                $window .= ' to '.$end->format($start->isSameDay($end) ? 'g-i A' : 'Y-m-d g-i A');
+            }
         }
         $filename = ($programName ?: 'Payout program').' - '.$window.'.'.$format;
         $headers = ['Cache-Control' => 'private, no-store'];

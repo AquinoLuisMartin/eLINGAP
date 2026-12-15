@@ -61,6 +61,21 @@ class BenefitSchedule extends Model
         return ($this->status === 'DRAFT' || $this->isPublished()) && ! $this->isOngoing();
     }
 
+    public function isFollowUp(): bool
+    {
+        return isset($this->rule_snapshot['follow_up_of']);
+    }
+
+    public function isFollowUpDraft(): bool
+    {
+        return $this->status === 'DRAFT' && $this->isFollowUp();
+    }
+
+    public function needsSchedulingDetails(): bool
+    {
+        return ($this->attributes['location'] ?? null) === '';
+    }
+
     public function claimIsPending(BenefitStatus $status): bool
     {
         return in_array($status, [BenefitStatus::Pending, BenefitStatus::Unpaid, BenefitStatus::Unclaimed], true);
@@ -97,6 +112,10 @@ class BenefitSchedule extends Model
 
     public function payoutWindow(): string
     {
+        if ($this->needsSchedulingDetails()) {
+            return 'Date and time not set';
+        }
+
         return $this->scheduled_at->format('M j, Y g:i A')
             .($this->ends_at ? ' - '.$this->ends_at->format('g:i A') : '')
             .' (Philippine time)';
@@ -141,6 +160,10 @@ class BenefitSchedule extends Model
                 'historical_outcome' => $this->recipientSnapshot('outcome'),
                 'historical_amount' => $this->recipientSnapshot('allocated_amount'),
             ])->whereNotIn('id', $this->recipients()->where('outcome', 'EXCLUDED')->select('benefit_entitlement_id')))
+            ->when($this->isFollowUpDraft(), function ($query) {
+                $snapshot = $this->recipientSnapshot('outcome')->toBase();
+                $query->selectRaw("coalesce(({$snapshot->toSql()}), 'UNCLAIMED') as historical_outcome", $snapshot->getBindings());
+            })
             ->with(['seniorCitizen:id,barangay_id,osca_id_number,first_name,middle_name,last_name,name_suffix,status', 'seniorCitizen.barangay:id,name'])
             ->orderBy('id');
     }

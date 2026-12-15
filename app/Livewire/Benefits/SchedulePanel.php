@@ -104,7 +104,7 @@ class SchedulePanel extends Component
         $this->cancelReschedule();
         $this->edit = [
             'batch_name' => $schedule->batch_name ?? '', 'location' => $schedule->location,
-            'scheduled_at' => $schedule->scheduled_at->format('Y-m-d\TH:i'),
+            'scheduled_at' => $schedule->needsSchedulingDetails() ? '' : $schedule->scheduled_at->format('Y-m-d\TH:i'),
             'ends_at' => $schedule->ends_at?->format('Y-m-d\TH:i') ?? '', 'remarks' => $schedule->remarks ?? '',
         ];
         $this->editing = true;
@@ -120,6 +120,7 @@ class SchedulePanel extends Component
 
         $service->edit($this->schedule(), $this->edit);
         $this->reset('editing', 'preview', 'smsApproved');
+        $this->resetValidation();
         $this->message = app(BenefitSms::class)->template($this->schedule());
         $this->notice = 'Payout schedule updated.';
     }
@@ -211,8 +212,15 @@ class SchedulePanel extends Component
     {
         abort_unless($this->finalizing, 409);
         $this->validate(['closeConfirmed' => ['accepted']], ['closeConfirmed.accepted' => 'Confirm that the payout records reflect the actual distribution.']);
-        $service->close($this->schedule(), $this->closeConfirmed, $this->reviewedSummary);
-        session()->flash('status', 'Payout completed. Unclaimed benefits remain in the batch history.');
+        $draft = $service->finalize($this->schedule(), $this->closeConfirmed, $this->reviewedSummary);
+        if ($draft) {
+            session()->flash('status', 'Payout completed. Open the follow-up draft to set a new date, time, and venue for unclaimed benefits.');
+            $this->redirectRoute('payout-schedules.index');
+
+            return;
+        }
+
+        session()->flash('status', 'Payout completed. No follow-up draft was needed.');
         $this->redirectRoute('payout-schedules.history');
     }
 
@@ -274,6 +282,8 @@ class SchedulePanel extends Component
                 ->whereHas('payments', fn ($query) => $query->where('benefit_schedule_id', $schedule->id)->whereNull('reversed_at'), $this->claimStatus === 'CLAIMED' ? '>=' : '<', 1))
             ->when($this->claimStatus === 'PENDING' && $schedule->isPublished(), fn ($query) => $query->whereIn('status', ['PENDING', 'UNPAID']))
             ->when($this->claimStatus === 'UNCLAIMED' && $schedule->isPublished(), fn ($query) => $query->where('status', 'UNCLAIMED'))
+            ->when($schedule->isFollowUpDraft() && in_array($this->claimStatus, ['PENDING', 'UNCLAIMED'], true), fn ($query) => $query
+                ->whereIn('id', $schedule->recipients()->where('outcome', 'PENDING')->select('benefit_entitlement_id'), 'and', $this->claimStatus === 'UNCLAIMED'))
             ->withExists(['payoutNotifications as already_notified' => fn ($query) => $query->whereRelation('blast', 'benefit_schedule_id', $schedule->id)])
             ->with(['payments' => fn ($query) => $query->where('benefit_schedule_id', $schedule->id)->latest('id')])
             ->paginate(15, pageName: 'recipientsPage');
@@ -293,6 +303,7 @@ class SchedulePanel extends Component
             'batchBarangays' => $barangays->whereIn('id', $schedule->barangay_ids ?? [])->implode('name', ', '),
             'rescheduleTargets' => $canReschedule
                 ? BenefitSchedule::query()->where('program_id', $schedule->program_id)->where('status', 'DRAFT')->whereNull('preparation_token')
+                    ->whereNull('rule_snapshot->follow_up_of')
                     ->whereNull('preparation_failed_at')->orderBy('scheduled_at')->get(['id', 'reference_number', 'scheduled_at', 'ends_at'])
                 : collect(),
         ]);

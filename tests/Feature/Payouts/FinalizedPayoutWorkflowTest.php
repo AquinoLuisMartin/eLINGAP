@@ -206,14 +206,69 @@ class FinalizedPayoutWorkflowTest extends TestCase
         $this->assertSame(1, $cells->query('//td[@data-label="Claim status"]/span[text()="Unclaimed"]')->length);
         $panel->set('claimStatus', 'CLAIMED')->assertViewHas('entries', fn ($rows) => $rows->total() === 1);
         $panel->call('reviewFinalization')->call('close')->assertHasErrors('closeConfirmed');
-        $panel->set('closeConfirmed', true)->call('close')->assertRedirect(route('payout-schedules.history'));
+        $stalePanel = Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])->call('reviewFinalization')->set('closeConfirmed', true);
+        $panel->set('closeConfirmed', true)->call('close')->assertRedirect(route('payout-schedules.index'));
         $this->assertSame('Completed', $schedule->fresh()->workflowLabel());
         $this->assertSame($staff->id, $schedule->fresh()->closed_by);
-        $this->assertSame('UNCLAIMED', $entries->last()->fresh()->status->value);
+        $unclaimed = $entries->last()->fresh();
+        $draft = BenefitSchedule::where('status', 'DRAFT')->sole();
+        $this->assertSame($schedule->program_id, $draft->program_id);
+        $this->assertSame($draft->id, $unclaimed->benefit_schedule_id);
+        $this->assertSame($entries->last()->period_key, $unclaimed->period_key);
+        $this->assertSame($entries->last()->amount, $unclaimed->amount);
+        $this->assertSame($schedule->id, $entry->fresh()->benefit_schedule_id);
+        $this->assertSame('Unclaimed', $schedule->fresh()->listedEntitlements()->findOrFail($unclaimed->id)->scheduleStatusLabel());
+        $this->get(route('payout-schedules.index'))->assertSee($draft->reference_number)->assertSee('Date and time not set')
+            ->assertDontSee('Synthetic venue');
         $this->get(route('payout-schedules.history'))->assertSee($schedule->reference_number);
-        $this->reject(fn () => app(BenefitPayments::class)->claim($entries->last(), $this->receipt()), 422);
+        $this->reject(fn () => app(BenefitPayments::class)->claim($unclaimed, $this->receipt()), 422);
+        $stalePanel->call('close')->assertStatus(409);
+        $this->assertDatabaseCount('benefit_schedules', 2);
         Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])
             ->assertDontSee('Cancel Payout')->call('cancelPayout')->assertStatus(409);
+    }
+
+    #[TestWith(['PENDING'])]
+    #[TestWith(['UNPAID'])]
+    public function test_follow_up_draft_lists_and_filters_pending_and_unclaimed_beneficiaries(string $pendingStatus): void
+    {
+        [$schedule, $entries] = $this->batch();
+        [$pending, $unclaimed] = $entries;
+        $pending->update(['status' => $pendingStatus]);
+        Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])->call('start')
+            ->call('reviewFinalization')->set('closeConfirmed', true)
+            ->call('close')->assertRedirect(route('payout-schedules.index'));
+
+        $draft = BenefitSchedule::where('status', 'DRAFT')->sole();
+        $panel = Livewire::test(SchedulePanel::class, ['scheduleId' => $draft->id])
+            ->assertSee('Pending and unclaimed beneficiaries')->assertDontSeeHtml('<option value="CLAIMED"')
+            ->assertViewHas('entries', fn ($rows) => $rows->modelKeys() === $entries->modelKeys());
+        $panel->set('claimStatus', 'PENDING')
+            ->assertViewHas('entries', fn ($rows) => $rows->first()->scheduleStatusLabel() === 'Pending' && $rows->modelKeys() === [$pending->id]);
+        $panel->set('claimStatus', 'UNCLAIMED')
+            ->assertViewHas('entries', fn ($rows) => $rows->first()->scheduleStatusLabel() === 'Unclaimed' && $rows->modelKeys() === [$unclaimed->id]);
+        $this->assertSame('Unclaimed', $schedule->fresh()->listedEntitlements()->findOrFail($pending->id)->scheduleStatusLabel());
+
+        $draft->recipients()->delete();
+        $panel->set('claimStatus', 'UNCLAIMED')
+            ->assertViewHas('entries', fn ($rows) => $rows->modelKeys() === $entries->modelKeys()
+                && $rows->getCollection()->map->scheduleStatusLabel()->unique()->all() === ['Unclaimed']);
+    }
+
+    public function test_finalizing_a_fully_claimed_payout_does_not_create_a_follow_up(): void
+    {
+        [$schedule, $entries] = $this->batch();
+        $panel = Livewire::test(SchedulePanel::class, ['scheduleId' => $schedule->id])->call('start');
+        foreach ($entries as $entry) {
+            app(BenefitPayments::class)->claim($entry, $this->receipt());
+        }
+
+        $panel->call('reviewFinalization')->set('closeConfirmed', true)
+            ->call('close')->assertRedirect(route('payout-schedules.history'));
+
+        $this->assertSame('Completed', $schedule->fresh()->workflowLabel());
+        $this->assertDatabaseCount('benefit_schedules', 1);
+        $this->assertDatabaseCount('benefit_payments', 2);
     }
 
     public function test_staff_can_record_a_live_claim_after_starting_a_batch_before_its_scheduled_date(): void

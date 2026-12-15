@@ -102,7 +102,8 @@ class EntitlementReport extends Component
             'entries' => $this->query()->paginate(15, pageName: 'entitlementsPage'),
             'counts' => BenefitEntitlement::query()->selectRaw('status, count(*) as total')->groupBy('status')->pluck('total', 'status'),
             'programs' => Program::query()->whereNotNull('benefit_code')->orderBy('name')->get(['id', 'name']),
-            'drafts' => BenefitSchedule::query()->where('status', 'DRAFT')->with('program:id,name')->latest('id')->get(['id', 'program_id', 'reference_number', 'batch_name']),
+            'drafts' => BenefitSchedule::query()->where('status', 'DRAFT')->whereNull('rule_snapshot->follow_up_of')
+                ->with('program:id,name')->latest('id')->get(['id', 'program_id', 'reference_number', 'batch_name']),
         ]);
     }
 }

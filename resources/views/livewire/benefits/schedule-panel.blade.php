@@ -14,7 +14,7 @@
                 </div>
                 <div>
                     <dt class="text-[var(--muted)]">Venue</dt>
-                    <dd class="mt-1 font-medium wrap-break-word">{{ $schedule->location }}</dd>
+                    <dd class="mt-1 font-medium wrap-break-word">{{ $schedule->needsSchedulingDetails() ? 'Venue not set' : $schedule->location }}</dd>
                 </div>
                 @unless ($smsOnly)
                     <div class="sm:col-span-2">
@@ -115,7 +115,7 @@
         @endif
         @can('manage', \App\Models\BenefitSchedule::class)
             @if ($canEdit && $schedule->status === 'DRAFT')
-                <div class="my-3"><button type="button" class="secondary-button" wire:click="editSchedule" wire:loading.attr="disabled">Edit Schedule</button></div>
+                <div class="my-3"><button type="button" class="secondary-button" wire:click="editSchedule" wire:loading.attr="disabled">{{ $schedule->needsSchedulingDetails() ? 'Set payout details' : 'Edit Schedule' }}</button></div>
                 @if ($editing)
                     <form wire:submit="saveSchedule" class="my-4 grid gap-3 sm:grid-cols-2">
                         <label class="field-label">Batch name<input wire:model="edit.batch_name" data-uppercase class="uppercase" maxlength="100" required></label>
@@ -133,8 +133,10 @@
                     <button class="secondary-button" wire:loading.attr="disabled">Save payout amount</button>
                 </form>
                 <div class="my-4 flex flex-wrap gap-3">
-                    <button type="button" class="secondary-button" wire:click="regenerate" wire:loading.attr="disabled">Refresh eligibility list</button>
-                    <button type="button" class="primary-button" wire:click="publish" data-confirm-title="Publish payout schedule?" data-confirm="Publish this schedule for its eligible recipients." data-confirm-label="Publish schedule" wire:loading.attr="disabled" @disabled($schedule->preparation_token || $schedule->preparation_failed_at || ! $recipientTotal)>Publish schedule</button>
+                    @unless ($schedule->isFollowUp())
+                        <button type="button" class="secondary-button" wire:click="regenerate" wire:loading.attr="disabled">Refresh eligibility list</button>
+                    @endunless
+                    <button type="button" class="primary-button" wire:click="publish" data-confirm-title="Publish payout schedule?" data-confirm="Publish this schedule for its eligible recipients." data-confirm-label="Publish schedule" wire:loading.attr="disabled" @disabled($schedule->preparation_token || $schedule->preparation_failed_at || $schedule->needsSchedulingDetails() || ! $recipientTotal)>Publish schedule</button>
                     <button type="button" class="secondary-button" wire:click="cancel" data-confirm-title="Cancel this draft?" data-confirm="Included benefits will be available for future schedules." data-confirm-label="Cancel draft" data-confirm-tone="danger" wire:loading.attr="disabled">Cancel draft</button>
                 </div>
             @elseif ($schedule->isPublished() && ! $finalizing)
@@ -187,6 +189,7 @@
                 </dl>
                 @if ($finalizing && $schedule->isOngoing())
                     <form wire:submit="close" class="mt-4 grid gap-3">
+                        <p class="text-sm">Pending and unclaimed benefits without a recorded payment will move to a follow-up draft in Payout Schedules.</p>
                         <label class="flex items-start gap-2 text-sm"><input type="checkbox" wire:model.live="closeConfirmed" required><span><strong>Confirm Payout Completion</strong><br>I confirm that all recorded claim statuses and recipient information accurately reflect the actual distribution of benefits.</span></label>
                         <div class="flex gap-2"><button type="button" class="secondary-button" wire:click="cancelFinalization">Cancel</button><button type="submit" class="primary-button" wire:loading.attr="disabled" @disabled(! $closeConfirmed)>Confirm Finalization</button></div>
                     </form>
@@ -200,7 +203,7 @@
         @endif
         <p wire:loading class="my-3 text-sm" role="status">Updating schedule...</p>
         <div class="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-4">
-            <h4 class="text-base font-semibold">Beneficiary list</h4>
+            <h4 class="text-base font-semibold">{{ $schedule->isFollowUpDraft() ? 'Pending and unclaimed beneficiaries' : 'Beneficiary list' }}</h4>
             @if ($recipientTotal)
                 <div class="flex flex-wrap items-center gap-2">
                     <a class="secondary-button gap-2" href="{{ route('payout-schedules.recipients.export', [$schedule, 'pdf']) }}"><x-admin.icon name="file-text" size="16" /> Print Beneficiary List</a>
@@ -219,13 +222,15 @@
                     @endforeach
                 </x-select>
             </div>
-            @if ($schedule->isPublished() || $schedule->status === 'CLOSED')
+            @if ($schedule->isPublished() || $schedule->status === 'CLOSED' || $schedule->isFollowUpDraft())
                 <div class="field-label">
                     <label data-select-label>Claim status</label>
                     <x-select label="Claim status" wire:model.live="claimStatus">
                         <option value="">All statuses</option>
-                        <option value="CLAIMED">Claimed</option>
-                        @if ($schedule->isPublished())
+                        @unless ($schedule->isFollowUpDraft())
+                            <option value="CLAIMED">Claimed</option>
+                        @endunless
+                        @if ($schedule->isPublished() || $schedule->isFollowUpDraft())
                             <option value="PENDING">Pending</option>
                         @endif
                         <option value="UNCLAIMED">Unclaimed</option>

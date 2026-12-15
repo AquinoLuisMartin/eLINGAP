@@ -77,7 +77,7 @@ class FreeTierReadTest extends TestCase
 
         $response = $this->actingAs($staff)->get(route('payout-schedules.index'));
 
-        $response->assertSee('SYN-BENEFIT')->assertSee('Annual December Senior Assistance')->assertSee('Synthetic venue')
+        $response->assertSee('SYN-BENEFIT')->assertSee('December Assistance Program (60–89)')->assertSee('Synthetic venue')
             ->assertSee(route('payout-schedules.manage', $schedule));
         $this->assertLessThan(4096, strlen(json_encode($response->viewData('schedules')->items(), JSON_THROW_ON_ERROR)));
     }

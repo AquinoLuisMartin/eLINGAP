@@ -677,13 +677,36 @@ class BenefitWorkflowTest extends TestCase
         Livewire::test(Details::class)->call('open', 'benefit', $entries[0]->id)->call('startClaim')
             ->set('form.claimant_type', 'SELF')->set('form.receipt_confirmed', true)->call('confirmClaim')->assertSee('Claim recorded successfully.');
         $panel->call('reviewFinalization')->call('close')->assertHasErrors('closeConfirmed');
-        $panel->set('closeConfirmed', true)->call('close')->assertRedirect(route('payout-schedules.history'));
+        $panel->set('closeConfirmed', true)->call('close')->assertRedirect(route('payout-schedules.index'));
         $this->get(route('payout-schedules.history'))->assertSee($schedule->reference_number);
         $this->get(route('payout-schedules.processing'))->assertDontSee($schedule->reference_number);
         $this->assertSame(BenefitStatus::Claimed, $entries[0]->fresh()->status);
-        $this->assertSame(BenefitStatus::Unclaimed, $entries[1]->fresh()->status);
         $this->assertDatabaseCount('benefit_payments', 1);
         Livewire::test(Details::class)->call('open', 'benefit', $entries[1]->id)->assertViewHas('canClaim', false);
+
+        $draft = BenefitSchedule::where('status', 'DRAFT')->sole();
+        Livewire::test(SchedulePanel::class, ['scheduleId' => $draft->id])->call('regenerate')->assertStatus(409);
+        $tomorrow = today()->addDay();
+        $followUp = Livewire::test(SchedulePanel::class, ['scheduleId' => $draft->id])
+            ->assertSee('Pending and unclaimed beneficiaries')->assertSee('Venue not set')->assertDontSee('Refresh eligibility list')
+            ->assertViewHas('entries', fn ($rows) => $rows->modelKeys() === [$entries[1]->id]);
+        $followUp->call('publish')->assertHasErrors('publish');
+        $followUp->call('editSchedule')->assertSet('edit.scheduled_at', '')->assertSet('edit.location', '')
+            ->set('edit.location', 'Synthetic follow-up venue')
+            ->set('edit.scheduled_at', now()->subHour()->format('Y-m-d\TH:i'))
+            ->set('edit.ends_at', now()->addHour()->format('Y-m-d\TH:i'))
+            ->call('saveSchedule')->assertHasErrors('edit.scheduled_at');
+        $followUp->set('edit.scheduled_at', $tomorrow->copy()->setHour(9)->format('Y-m-d\TH:i'))
+            ->set('edit.ends_at', $tomorrow->copy()->setHour(12)->format('Y-m-d\TH:i'))
+            ->call('saveSchedule')->assertHasNoErrors()->assertSee('SYNTHETIC FOLLOW-UP VENUE')
+            ->call('publish')->assertHasNoErrors()->assertSee('Scheduled');
+
+        $this->travelTo($tomorrow->copy()->setHour(9));
+        $followUp->call('start')->assertSee('Ongoing');
+        Livewire::test(Details::class)->call('open', 'benefit', $entries[1]->id, $draft->id, false, true)
+            ->set('form.claimant_type', 'SELF')->set('form.receipt_confirmed', true)->call('confirmClaim')->assertDispatched('payout-claimed');
+        $this->assertSame('Unclaimed', $schedule->fresh()->listedEntitlements()->findOrFail($entries[1]->id)->scheduleStatusLabel());
+        $this->assertDatabaseHas('benefit_payments', ['benefit_schedule_id' => $draft->id, 'benefit_entitlement_id' => $entries[1]->id]);
     }
 
     #[TestWith([false])]

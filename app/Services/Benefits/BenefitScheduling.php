@@ -65,6 +65,7 @@ class BenefitScheduling
             Program::query()->lockForUpdate()->findOrFail($schedule->program_id);
             $schedule = BenefitSchedule::query()->lockForUpdate()->findOrFail($schedule->id);
             abort_unless($schedule->status === 'DRAFT', 409, 'Only draft schedules may generate recipients.');
+            abort_if($schedule->isFollowUp(), 409, 'Follow-up payouts use the unclaimed beneficiaries from the original batch.');
             abort_if($schedule->rule_snapshot['merged_december_schedule'] ?? false, 422, 'Generate new recipients in a December Assistance schedule.');
             $rules = $this->eligibility->rulesFor($schedule->program, $schedule->rule_snapshot);
             abort_unless($schedule->program->status === 'ACTIVE', 422, 'Activate the program first.');
@@ -92,6 +93,9 @@ class BenefitScheduling
             Program::query()->lockForUpdate()->findOrFail($schedule->program_id);
             $schedule = BenefitSchedule::query()->with('program')->lockForUpdate()->findOrFail($schedule->id);
             abort_unless($schedule->status === 'DRAFT', 409);
+            if ($schedule->needsSchedulingDetails()) {
+                throw ValidationException::withMessages(['publish' => 'Set the new payout date, time, and venue before publishing.']);
+            }
             abort_if($schedule->preparation_token, 409, 'Wait for recipient preparation to finish before publishing.');
             abort_if($schedule->preparation_failed_at, 409, 'Refresh the eligibility list before publishing.');
             abort_unless($schedule->program->status === 'ACTIVE', 422, 'The program is not active.');
@@ -199,6 +203,9 @@ class BenefitScheduling
             Program::query()->lockForUpdate()->findOrFail($schedule->program_id);
             $schedule = BenefitSchedule::query()->lockForUpdate()->findOrFail($schedule->id);
             abort_unless($schedule->canEdit() && ! $schedule->preparation_token, 409, 'The payout can only be edited before processing.');
+            if ($schedule->isFollowUp() && $start->lte(now())) {
+                throw ValidationException::withMessages(['edit.scheduled_at' => 'Choose a future date and time for the follow-up payout.']);
+            }
             $rules = $this->eligibility->rulesFor($schedule->program, $schedule->rule_snapshot);
             if ((isset($rules['payout_month']) && $start->month !== (int) $rules['payout_month']) || $start->lt($schedule->eligibility_on)) {
                 throw ValidationException::withMessages(['edit.scheduled_at' => 'Choose a date that satisfies the program payout month and eligibility date.']);
@@ -295,11 +302,58 @@ class BenefitScheduling
         }, 3);
     }
 
+    public function finalize(BenefitSchedule $schedule, bool $confirmed, array $reviewedSummary): ?BenefitSchedule
+    {
+        return $this->complete($schedule, $confirmed, $reviewedSummary, followUp: true);
+    }
+
     public function close(BenefitSchedule $schedule, bool $confirmed, ?array $reviewedSummary = null): void
+    {
+        $this->complete($schedule, $confirmed, $reviewedSummary, followUp: false);
+    }
+
+    private function createFollowUp(BenefitSchedule $schedule): ?BenefitSchedule
+    {
+        $outstanding = $schedule->entitlements()
+            ->whereIn('id', $schedule->recipients()->where('outcome', 'UNCLAIMED')->select('benefit_entitlement_id'))
+            ->whereDoesntHave('payments', fn ($query) => $query->whereNull('reversed_at'));
+        if (! $outstanding->exists()) {
+            return null;
+        }
+
+        $rules = $schedule->rule_snapshot ?? [];
+        unset($rules['original_payout_on']);
+        $draft = BenefitSchedule::create([
+            ...$schedule->only(['program_id', 'period_key', 'eligibility_on', 'scheduled_at', 'barangay_ids', 'requirements', 'allow_representative', 'amount']),
+            'reference_number' => 'SCH-'.Str::ulid(),
+            'batch_name' => 'Follow-up for '.$schedule->reference_number,
+            'location' => '',
+            'rule_snapshot' => [...$rules, 'follow_up_of' => $schedule->id],
+            'created_by' => auth()->id(),
+        ]);
+        $now = now();
+        BenefitScheduleRecipient::query()->insertUsing(
+            ['benefit_schedule_id', 'benefit_entitlement_id', 'outcome', 'allocated_amount', 'created_at', 'updated_at'],
+            (clone $outstanding)->selectRaw(
+                "?::bigint, id, case when status = 'UNCLAIMED' then 'UNCLAIMED' else 'PENDING' end, amount, ?::timestamptz, ?::timestamptz",
+                [$draft->id, $now, $now],
+            )->getQuery()->toBase(),
+        );
+        $count = $outstanding->update([
+            'benefit_schedule_id' => $draft->id, 'status' => BenefitStatus::Pending,
+            'reviewed_at' => null, 'reviewed_by' => null, 'review_note' => null,
+        ]);
+        BenefitAudit::record('benefit.schedule_created', $draft, ['follow_up_of' => $schedule->id, 'recipient_count' => $count]);
+
+        return $draft;
+    }
+
+    private function complete(BenefitSchedule $schedule, bool $confirmed, ?array $reviewedSummary, bool $followUp): ?BenefitSchedule
     {
         Gate::authorize('manage', BenefitSchedule::class);
         abort_unless($confirmed, 422, 'Confirm that recorded claims reflect the actual distribution.');
-        DB::transaction(function () use ($schedule, $reviewedSummary): void {
+
+        return DB::transaction(function () use ($schedule, $reviewedSummary, $followUp): ?BenefitSchedule {
             $schedule = BenefitSchedule::query()->lockForUpdate()->findOrFail($schedule->id);
             abort_unless($schedule->canProcess(), 409, 'Start the payout before closing it.');
             $schedule->entitlements()->whereNotNull('release_held_by')
@@ -309,7 +363,6 @@ class BenefitScheduling
             if ($reviewedSummary !== null && $reviewedSummary != $schedule->distributionSummary()) {
                 throw ValidationException::withMessages(['closeConfirmed' => 'The distribution changed. Cancel and reopen Finalize Payout to review the latest totals.']);
             }
-            $schedule->entitlements()->whereIn('status', [BenefitStatus::Pending, BenefitStatus::Unpaid])->update(['status' => BenefitStatus::Unclaimed->value]);
             $schedule->entitlements()->select(['id', 'status', 'amount'])->withExists([
                 'seniorCitizen as recipient_is_living' => fn ($query) => $query->withoutDeathDeclaration(),
                 'payments as batch_payment_exists' => fn ($query) => $query->where('benefit_schedule_id', $schedule->id)->whereNull('reversed_at'),
@@ -317,13 +370,21 @@ class BenefitScheduling
                 $now = now();
                 BenefitScheduleRecipient::query()->upsert($entries->map(fn ($entry) => [
                     'benefit_schedule_id' => $schedule->id, 'benefit_entitlement_id' => $entry->id,
-                    'outcome' => $entry->recipient_is_living || $entry->batch_payment_exists ? $entry->status->value : 'EXCLUDED',
+                    'outcome' => match (true) {
+                        ! $entry->recipient_is_living && ! $entry->batch_payment_exists => 'EXCLUDED',
+                        $entry->status === BenefitStatus::Claimed => 'CLAIMED',
+                        default => 'UNCLAIMED',
+                    },
                     'allocated_amount' => $entry->amount, 'created_at' => $now, 'updated_at' => $now,
                 ])->all(), ['benefit_schedule_id', 'benefit_entitlement_id'], ['outcome', 'allocated_amount', 'updated_at']);
             });
+            $draft = $followUp ? $this->createFollowUp($schedule) : null;
+            $schedule->entitlements()->whereIn('status', [BenefitStatus::Pending, BenefitStatus::Unpaid])->update(['status' => BenefitStatus::Unclaimed->value]);
             $schedule->forceFill(['status' => 'CLOSED', 'closed_at' => now(), 'closed_by' => auth()->id()])->save();
             BenefitAudit::record('benefit.schedule_closed', $schedule);
-        });
+
+            return $draft;
+        }, 3);
     }
 
     public function reschedule(BenefitEntitlement $entitlement, BenefitSchedule $target): void
@@ -335,6 +396,7 @@ class BenefitScheduling
             $target = $schedules->get($target->id);
             $entitlement = BenefitEntitlement::query()->lockForUpdate()->findOrFail($entitlement->id);
             abort_unless($target->status === 'DRAFT' && $target->program_id === $entitlement->program_id, 422, 'Use a draft schedule for the same program.');
+            abort_if($target->isFollowUp(), 409, 'Follow-up payouts use the unclaimed beneficiaries from the original batch.');
             abort_if($target->preparation_token || $target->preparation_failed_at, 409, 'Finish preparing the destination list before rescheduling.');
             abort_if($entitlement->status === BenefitStatus::Claimed, 409, 'Claimed benefits cannot be rescheduled.');
             abort_if($entitlement->payments()->whereNull('reversed_at')->exists(), 409, 'This entitlement has already been paid.');
